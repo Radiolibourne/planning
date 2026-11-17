@@ -380,7 +380,7 @@ table.astg.eq td.astpe { background: color-mix(in srgb, var(--warn) 18%, transpa
   table.pl th, table.pl td { white-space: normal; overflow-wrap: anywhere; padding: 4px 3px; font-size: 11.5px; line-height: 1.25; }
   table.pl thead th { font-size: 11px; }
   table.pl th.lead, table.pl td.lead { width: 78px; }
-  table.pl:not(.congt) td.per, table.pl:not(.congt) th:nth-child(2) { width: 34px; }
+  table.pl:not(.congt) td.per, table.pl:not(.congt):not(.sem) th:nth-child(2) { width: 34px; }
   table.pl.congt { width: 100%; table-layout: fixed; }
   table.pl.congt td:has(input) { white-space: normal; line-height: 2.2; }
   table.pl.congt th, table.pl.congt td { padding: 6px 14px; font-size: 13.5px; white-space: nowrap; overflow-wrap: normal; }
@@ -672,7 +672,20 @@ table.pl.sem .legm { display: none; }
   table.pl.sem .dj + .dj { margin-top: 1px; padding-top: 1px; }
   table.pl.sem tr.week td { padding: 2px 4px; font-size: 11px; }
   table.pl.sem tr.infos td { font-size: 9.5px; }
+  table.pl.sem td.jr > .hmat, table.pl.sem td.jr > .hapm { background: transparent; }
 }
+/* Semaine : matin sur fond jaune pâle, après-midi sur fond bleu pâle (séparation nette, même avec beaucoup de noms) */
+:root { --c-mat: color-mix(in srgb, #f2b705 17%, var(--panel)); --c-apm: color-mix(in srgb, #3d7be0 14%, var(--panel)); }
+table.pl.sem tbody tr:not(.ast):not(.infos):not(.week) td:not(.lead) { padding: 0; background: var(--c-apm); }
+table.pl.sem .hmat, table.pl.sem .hapm { display: block; padding: 2px 2px; }
+table.pl.sem .hmat { background: var(--c-mat); }
+table.pl.sem .hapm { background: var(--c-apm); }
+table.pl.sem .dj + .dj, table.pl.sem .dj + .na, table.pl.sem .na + .dj { border-top: 0; margin-top: 0; padding-top: 2px; }
+table.pl.sem td.jr .dup::before { display: none !important; }
+table.pl.sem tr.ast td, table.pl.sem tr.infos td { padding: 2px; }
+.lgm, .lga { font-weight: 600; border-radius: 4px; padding: 0 3px; }
+.lgm { background: var(--c-mat); color: #5a4300; } .lga { background: var(--c-apm); color: #1d3f7a; }
+@media (max-width: 999px) { table.pl.sem tbody tr:not(.ast):not(.infos):not(.week) td.jr:not(.lead) { background: linear-gradient(180deg, var(--c-mat) 50%, var(--c-apm) 50%); } }   /* même équipe toute la journée */
 
 /* RCP du mois : liste compacte sur téléphone */
 .rcpc { display: none; }
@@ -2671,12 +2684,13 @@ function semaineTable(draft, lundi, highlight) {
   const sites = draft.sites.filter((s) => ordre.some((c) => draft.postes[c] && draft.postes[c].site === s));
   const nom = (o) => (o.tt ? `<i class="tt" title="télétravail">${esc(o.ini)}*</i>` : esc(o.ini));
   const demi = (d, h, c) => {
-    if (!caseOuverte(draft, d, h, c)) return `<span class="na">—</span>`;
+    const dh = h === "M" ? "hmat" : "hapm";   // matin / après-midi : bandes de couleur
+    if (!caseOuverte(draft, d, h, c)) return `<span class="na ${dh}">—</span>`;
     const occ = occupants(draft, d, h, c);
     const cls = !occ.length ? "closed" : highlight && occ.some((o) => o.ini === highlight) ? "me" : "";
-    return `<span class="dj ${cls}">${occ.length ? occ.map(nom).join(" ") : "fermé"}</span>`;
+    return `<span class="dj ${dh} ${cls}">${occ.length ? occ.map(nom).join(" ") : "fermé"}</span>`;
   };
-  let html = `<table class="pl sem"><thead><tr><th class="lead">Poste<span class="dt legm"><br>matin / a-midi</span></th>${jours.map((d) => `<th${d === todayDay() ? ' class="auj"' : ""}>${JC[weekday(d)]}<br><span class="dt">${fmtDay(d, false)}</span></th>`).join("")}</tr></thead><tbody>`;
+  let html = `<table class="pl sem"><thead><tr><th class="lead">Poste<span class="dt legm"><br><b class="lgm">matin</b> <b class="lga">a-midi</b></span></th>${jours.map((d) => `<th${d === todayDay() ? ' class="auj"' : ""}>${JC[weekday(d)]}<br><span class="dt">${fmtDay(d, false)}</span></th>`).join("")}</tr></thead><tbody>`;
   const ast = jours.map((d) => notesDuJour(draft, d).filter((t) => /^astreinte/i.test(t)).map((t) => t.replace(/^astreinte\s*:\s*/i, "")).join(" "));
   if (ast.some(Boolean)) html += `<tr class="ast"><td class="lead">Astreinte</td>${ast.map((a) => `<td>${esc(a) || "—"}</td>`).join("")}</tr>`;
   const infos = jours.map((d) => notesDuJour(draft, d).filter((t) => !/^astreinte/i.test(t)));
@@ -2685,10 +2699,10 @@ function semaineTable(draft, lundi, highlight) {
     html += `<tr class="week"><td class="lead" colspan="${jours.length + 1}">${esc(site)}</td></tr>`;
     for (const c of ordre.filter((x) => draft.postes[x].site === site)) {
       if (!jours.some((d) => HALVES.some((h) => caseOuverte(draft, d, h, c)))) continue;
-      html += `<tr><td class="lead" title="${esc(draft.postes[c].label)}">${esc(libelleCourt(draft.postes[c].label))}</td>${jours.map((d) => { const m = demi(d, "M", c), a = demi(d, "AM", c); return m === a ? `<td class="jr">${m}<span class="dup">${a}</span></td>` : `<td>${m}${a}</td>`; }).join("")}</tr>`;
+      html += `<tr><td class="lead" title="${esc(draft.postes[c].label)}">${esc(libelleCourt(draft.postes[c].label))}</td>${jours.map((d) => { const m = demi(d, "M", c), a = demi(d, "AM", c); return m.replace(" hmat", "") === a.replace(" hapm", "") ? `<td class="jr">${m}<span class="dup">${a}</span></td>` : `<td>${m}${a}</td>`; }).join("")}</tr>`;
     }
   }
-  return `<p class="small muted legsem" style="margin:0 0 6px">Dans chaque case : le matin en haut, l'après-midi en bas.</p><div class="tablewrap sem">${html}</tbody></table></div>`;
+  return `<p class="small muted legsem" style="margin:0 0 6px">Dans chaque case : <b class="lgm">le matin</b> en haut, <b class="lga">l'après-midi</b> en bas.</p><div class="tablewrap sem">${html}</tbody></table></div>`;
 }
 // Tableau plus large que l'écran : flèche « Faites glisser » et dégradé sur le bord droit
 function indiceDefilement(racine) {

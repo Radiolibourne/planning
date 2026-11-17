@@ -80,7 +80,12 @@ with sync_playwright() as p:
     # ---------------------------------------------------------------- 4. calendrier des absences, demandes qui se chevauchent
     J = lambda d: (d - dt.date(1970, 1, 1)).days
     M2 = L1 + dt.timedelta(days=28)   # hors planning publié
-    if (M2 + dt.timedelta(days=2)).month != M2.month: M2 += dt.timedelta(days=7)   # lundi → mercredi dans le même mois (grille mensuelle)
+    def feries(an):   # jours fériés (Pâques : algorithme de Gauss / Meeus)
+        a, b, c = an % 19, an // 100, an % 100; d, e = b // 4, b % 4; f = (b + 8) // 25; g = (b - f + 1) // 3; h = (19 * a + b - d - g + 15) % 30
+        i, k = c // 4, c % 4; l = (32 + 2 * e + 2 * i - h - k) % 7; m = (a + 11 * h + 22 * l) // 451; p = dt.date(an, (h + l - 7 * m + 114) // 31, (h + l - 7 * m + 114) % 31 + 1)
+        return {dt.date(an, x, y) for x, y in ((1, 1), (5, 1), (5, 8), (7, 14), (8, 15), (11, 1), (11, 11), (12, 25))} | {p + dt.timedelta(days=n) for n in (1, 39, 50)}
+    # lundi → mercredi dans le même mois (grille mensuelle), et pas de jour férié dans les 10 jours utilisés (cases non sélectionnables)
+    while (M2 + dt.timedelta(days=2)).month != M2.month or any(M2 + dt.timedelta(days=n) in feries(M2.year) | feries(M2.year + 1) for n in range(10)): M2 += dt.timedelta(days=7)
     pg.evaluate("""([a, b]) => { S.store.add(PATHS.indispos(), { ini: 'DB', d1: a, d2: a + 2, periode: 'Journée', motif: '', creeLe: Date.now(), statut: 'acceptee' });
         S.store.add(PATHS.indispos(), { ini: 'IA', d1: a + 1, d2: a + 1, periode: 'Matin', motif: '', creeLe: Date.now(), statut: 'attente' });
         S.store.add(PATHS.indispos(), { ini: 'SA', d1: a + 1, d2: a + 1, periode: 'Journée', motif: '', creeLe: Date.now(), statut: 'attente' }); }""", [J(M2), 0])
@@ -131,6 +136,9 @@ with sync_playwright() as p:
     # ---------------------------------------------------------------- 7. médecin : dépôt d'absence au calendrier
     pg.evaluate("S.admin = false; S.me = 'OC'; location.hash = '#indispos'")
     pg.wait_for_selector("#indForm"); pg.click("[data-indmode='cal']"); pg.evaluate("renderIndispos()")
+    for _ in range(6):   # faire défiler les mois jusqu'à celui des essais
+        if pg.locator(f"#indCal [data-ij='{J(M2)}']").count(): break
+        pg.click("#indCal [data-indnav='1']")
     pg.wait_for_selector(f"#indCal [data-ij='{J(M2)}']")
     B.ok(pg.inner_text(f"#indCal [data-ij='{J(M2) + 1}'] .na") == "3" and pg.locator(f"#indCal [data-ij='{J(M2) + 5}']").is_disabled(),
          "calendrier : nombre de collègues absents affiché, week-end non sélectionnable")
