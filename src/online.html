@@ -1602,6 +1602,11 @@ ul.demacc .b { font-size: 14px; }
       <h3>Télétravail</h3>
       <select id="mTT"><option value="Non">Non</option><option value="Oui">Oui : 1 jour par semaine, au choix du planning</option><option value="dj">Seulement certaines demi-journées</option></select>
       <div class="chips pick" id="mTTj" style="margin-top:8px" hidden></div>
+      <div id="mTTopt" hidden style="margin-top:8px">
+        <div class="small muted" style="margin-bottom:4px">Postes en télétravail (aucun coché = tous ceux faisables à distance)</div>
+        <div class="chips pick" id="mTTp"></div>
+        <label class="chk" style="margin-top:8px"><input type="checkbox" id="mTTlibre"> Seulement en appoint : quand ses postes « Préféré » sont tenus comme prévu (pas de jour de télétravail visé chaque semaine)</label>
+      </div>
       <label class="f" style="margin-top:12px">Surspécialités (facultatif)<input type="text" id="mSpec" maxlength="120"></label>
       <div class="msg" id="mMsg" role="status"></div>
       <div class="row" style="margin-top:8px">
@@ -4393,12 +4398,18 @@ function medOuvrir(i) {
   $("mTT").value = low(tv).startsWith("o") ? "Oui" : !tv || low(tv).startsWith("n") ? "Non" : "dj";
   medChips($("mTTj"), DEMIS, demiLabel, $("mTT").value === "dj" ? medDemi(tv) : []);
   $("mTTj").hidden = $("mTT").value !== "dj";
+  // postes autorisés en télétravail et « si couvert » (même case du classeur : « Oui ; IRMB ; si couvert »)
+  const ttToks = tv.split(/[;,]/).map((t) => t.trim()).filter(Boolean);
+  const ttDistance = Object.values(S.P.postes).filter((p) => p.remote && !p.tt).map((p) => p.code);
+  medChips($("mTTp"), ttDistance, (c) => esc(libelleCourt(S.P.postes[c].label)), ttToks.map((t) => t.toUpperCase()).filter((t) => ttDistance.includes(t)));
+  $("mTTlibre").checked = ttToks.some((t) => /^(si |facultati)/.test(low(t)));
+  $("mTTopt").hidden = $("mTT").value === "Non" || !ttDistance.length;
   $("mSpec").value = norm(r[MC.spec]);
   $("mDel").hidden = i < 0;
   setMsg($("mMsg"), "");
   $("medOverlay").hidden = false;
 }
-$("mTT").addEventListener("change", () => { $("mTTj").hidden = $("mTT").value !== "dj"; });
+$("mTT").addEventListener("change", () => { $("mTTj").hidden = $("mTT").value !== "dj"; $("mTTopt").hidden = $("mTT").value === "Non" || !$("mTTp").children.length; });
 $("mCancel").addEventListener("click", () => { $("medOverlay").hidden = true; });
 $("medAdd").addEventListener("click", async () => { await medCharger(); medOuvrir(-1); });
 $("medList").addEventListener("click", async (e) => {
@@ -4448,7 +4459,8 @@ $("medForm").addEventListener("submit", async (e) => {
   for (const c of medPostes()) if (!hdr.some((h, i) => i > MC.actif && String(h).trim().toUpperCase() === c)) hdr.push(c);
   if (!hdr.some((h) => low(h).startsWith("teletravail"))) hdr.push("Télétravail");
   for (const [c, v] of Object.entries(comp)) r[hdr.findIndex((h, i) => i > MC.actif && String(h).trim().toUpperCase() === c)] = v;
-  r[hdr.findIndex((h) => low(h).startsWith("teletravail"))] = ttMode === "dj" ? ttj.map(demiLabel).join("; ") : ttMode;
+  const ttParts = ttMode === "Non" ? ["Non"] : [ttMode === "dj" ? ttj.map(demiLabel).join("; ") : "Oui", ...medSel($("mTTp")), ...($("mTTlibre").checked ? ["si couvert"] : [])];
+  r[hdr.findIndex((h) => low(h).startsWith("teletravail"))] = ttParts.join("; ");
   const rows = MED.rows.slice();
   if (MED.edit >= 0) rows[MED.edit] = r; else rows.push(r);
   $("mSave").disabled = true;

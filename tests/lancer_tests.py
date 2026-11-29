@@ -14,6 +14,7 @@ etapes = [
     ("Hors connexion", [sys.executable, os.path.join(ICI, "test_hors_connexion.py")]),
     ("Hors ligne", [sys.executable, os.path.join(ICI, "test_hors_ligne.py")]),
     ("Télétravail et import", [sys.executable, os.path.join(ICI, "test_teletravail.py")]),
+    ("Télétravail en appoint", [sys.executable, os.path.join(ICI, "test_teletravail_appoint.py")]),
     ("Rappel écran d'accueil", [sys.executable, os.path.join(ICI, "test_installation.py")]),
     ("Notifications", [sys.executable, os.path.join(ICI, "test_notifications.py")]),
     ("Fiche médecin", [sys.executable, os.path.join(ICI, "test_medecins.py")]),

@@ -33,14 +33,17 @@ with sync_playwright() as p:
     pg.click('#mComp .comp-row[data-code="SCAN"] button[data-v="pr"]')
     pg.click('#mComp .comp-row[data-code="IRM2"] button[data-v="oui"]')
     pg.select_option("#mTT", "dj"); pg.click('#mTTj button[data-k="1AM"]')
+    B.ok(pg.is_visible("#mTTopt") and pg.locator("#mTTp button").count() == 2, "télétravail : choix des postes faisables à distance et option « en appoint »")
+    pg.click('#mTTp button[data-k="IRM2"]'); pg.check("#mTTlibre")
     pg.click("#mSave")
     pg.wait_for_function("document.querySelector('#paramInfo').innerText.includes('12 médecins')", timeout=10000)
     B.ok(pg.is_hidden("#medOverlay") and "ZZ enregistré" in pg.inner_text("#medMsg"), "ajout : fiche enregistrée")
     d = pg.evaluate("""async () => { const P = readParams(await readXlsx(b64ToBytes(S.params.xlsx).buffer)); const z = P.docs.ZZ;
-        return { comp: z.comp, quot: z.quotite, offA: [...z.offA], offB: [...z.offB], ind: [...z.indispo], tt: z.tt instanceof Set ? [...z.tt] : z.tt, nom: z.nom }; }""")
+        return { comp: z.comp, quot: z.quotite, offA: [...z.offA], offB: [...z.offB], ind: [...z.indispo], tt: z.tt instanceof Set ? [...z.tt] : z.tt, nom: z.nom, ttPostes: [...(z.ttPostes || [])], ttLibre: z.ttLibre }; }""")
     B.ok(d["comp"].get("SCAN") == 2 and d["comp"].get("IRM2") == 1 and "MAM" not in d["comp"], "ajout : compétences (Préféré, Oui) lues par le générateur")
     B.ok(d["quot"] == 0.8 and d["offA"] == [2] and d["offB"] == [4] and d["ind"] == ["3M"] and d["tt"] == ["1AM"] and d["nom"] == "Dr Nouveau",
          "ajout : quotité, jours off A/B, indisponibilité fixe et télétravail lus par le générateur")
+    B.ok(d["ttPostes"] == ["IRM2"] and d["ttLibre"] is True, f"ajout : télétravail limité à l'IRM 2, en appoint ({d['ttPostes']}, {d['ttLibre']})")
     # --- doublon refusé
     pg.click("#medAdd"); pg.fill("#mIni", "DA"); pg.click('#mComp .comp-row[data-code="SCAN"] button[data-v="oui"]'); pg.click("#mSave")
     B.ok("existent déjà" in pg.inner_text("#mMsg"), "initiales déjà utilisées : refusé")

@@ -5,7 +5,7 @@ const JOURS = ["Lundi", "Mardi", "Mercredi", "Jeudi", "Vendredi", "Samedi", "Dim
 const JABR = ["Lun", "Mar", "Mer", "Jeu", "Ven"];
 const MOIS = ["janvier", "février", "mars", "avril", "mai", "juin", "juillet", "août", "septembre", "octobre", "novembre", "décembre"];
 
-const W = { pref: 30, sciWeek: 800, sciRef: 800, remoteShort: 250, remoteExtra: 20, balSlope: 4.0, ttShort: 150, ttHalf: 60,
+const W = { pref: 30, sciWeek: 800, sciRef: 800, remoteShort: 250, remoteExtra: 20, balSlope: 4.0, ttShort: 150, ttHalf: 60, ttLibre: 3000,
   journee: 400, eviter: 80, vacMiss: 2500, vacBonus: 60, habit: 120, libre: 650, astreinte: 150 };
 // Télétravail : chaque poste « faisable à distance » a un jumeau « <CODE>-TT » rattaché au site virtuel TT_SITE.
 // Le jumeau compte pour la couverture du poste d'origine ; un jour de télétravail ne se mélange pas avec une présence sur site.
@@ -149,12 +149,19 @@ function readParams(S) {
         if (j >= 0) indispo.add(j + (p[1].toUpperCase() === "AM" ? "AM" : "M"));
       }
     }
-    // Télétravail : vide / Non = jamais ; Oui = n'importe quel jour ; « Jeu AM » = seulement ces demi-journées
-    let tt = null;
+    // Télétravail : vide / Non = jamais ; Oui = n'importe quel jour ; « Jeu AM » = seulement ces demi-journées.
+    // Facultatif, dans la même case : des codes de postes (« IRMB ») = télétravail seulement sur ces postes ;
+    // « si couvert » = télétravail seulement en appoint, quand ses postes « Préféré » sont tenus (pas de jour de télétravail visé).
+    let tt = null, ttPostes = null, ttLibre = false;
     if (ttHdr > 0) {
-      const v = low(ws.get(r, ttHdr));
+      const raw = norm(ws.get(r, ttHdr)), v = low(raw);
+      const toks = raw.split(/[;,]/).map((t) => t.trim()).filter(Boolean);
+      const codes = toks.map((t) => t.toUpperCase()).filter((t) => P.postes[t]);
+      ttLibre = toks.some((t) => /^(si |facultati)/.test(low(t)));
       if (v.startsWith("o")) tt = "all";
-      else if (v && !v.startsWith("n")) { const hs = halfSet(ws.get(r, ttHdr)); if (hs.size) tt = hs; }
+      else if (v && !v.startsWith("n")) { const hs = halfSet(raw); if (hs.size) tt = hs; else if (codes.length || ttLibre) tt = "all"; }
+      if (tt && codes.length) ttPostes = new Set(codes);
+      if (!tt) ttLibre = false;
     }
     const comp = {};
     for (let c = 1; c < hdr.length; c++) {
@@ -167,7 +174,7 @@ function readParams(S) {
     P.docs[ini] = {
       ini, nom: norm(ws.get(r, 2)), statut: norm(ws.get(r, 3)),
       quotite: typeof q === "number" ? q : (parseFloat(norm(q).replace("%", "").replace(",", ".")) / (norm(q).includes("%") ? 100 : 1) || 1),
-      offA: days(ws.get(r, 5)), offB: days(ws.get(r, 6)), indispo, spec: norm(ws.get(r, 8)), comp, tt,
+      offA: days(ws.get(r, 5)), offB: days(ws.get(r, 6)), indispo, spec: norm(ws.get(r, 8)), comp, tt, ttPostes, ttLibre,
     };
   }
   if (!Object.keys(P.docs).length) throw new Error("Aucun médecin actif dans l'onglet Médecins.");
@@ -268,7 +275,7 @@ function readParams(S) {
     for (const c of ttBase) {
       const x = P.postes[c], code = c + TT_SUFFIX;
       P.postes[code] = { ...x, code, site: TT_SITE, remote: false, remoteOnly: false, base: c, tt: true };
-      for (const doc of Object.values(P.docs)) if (doc.tt && doc.comp[c]) doc.comp[code] = doc.comp[c];
+      for (const doc of Object.values(P.docs)) if (doc.tt && doc.comp[c] && (!doc.ttPostes || doc.ttPostes.has(c))) doc.comp[code] = doc.comp[c];
     }
   }
   const allCodes = Object.keys(P.postes);
@@ -364,8 +371,17 @@ function buildProblem(P) {
   const availDays = docs.map((_, d) => weeks.map((_, w) => daysOfWeek[w].filter((di) =>
     slotsOfDay[di].some((s) => status[d][s] === "")).length));
   // télétravail possible cette semaine ?
-  const ttPossible = docs.map((_, d) => weeks.map((_, w) => daysOfWeek[w].some((di) =>
+  const ttPossible = docs.map((_, d) => weeks.map((_, w) => !P.docs[docs[d]].ttLibre && daysOfWeek[w].some((di) =>
     slotsOfDay[di].some((s) => choices[d][s].some((p) => pTT[p])))));
+  // télétravail « si couvert » : postes « Préféré » (sur site) à tenir les jours où le médecin télétravaille
+  const ttLibre = [], ttLibreOfPost = po.map(() => []);
+  docs.forEach((ini, d) => {
+    if (!P.docs[ini].ttLibre) return;
+    let garde = postes.map((_, p) => p).filter((p) => !pTT[p] && elig[d][p] === 2);
+    if (!garde.length) garde = postes.map((_, p) => p).filter((p) => !pTT[p] && elig[d][p] > 0 && !P.postes[postes[p]].remoteOnly);   // aucun « Préféré » : tous ses postes sur site
+    ttLibre[d] = garde;
+    for (const p of garde) ttLibreOfPost[p].push(d);
+  });
 
   // scanner interventionnel
   const sci = pIdx["SCI"];
@@ -451,7 +467,7 @@ function buildProblem(P) {
   return {
     P, days, weeks, weekType, slots, docs, postes, po, D, S, NP, pIdx, groups, pGroup, pSite, pRemote, pTT, pBase, ttPossible, status, open,
     elig, choices, balScale, slotsOfDay, daysOfWeek, remotePossible, availDays, sci, sciSlots, refIdx, refPossible,
-    sciAnyPossible, fixed, warnings, infos, pMode, hasMode, vacs, slotVac, prefs, prefOfDoc, notes,
+    sciAnyPossible, fixed, warnings, infos, pMode, hasMode, vacs, slotVac, prefs, prefOfDoc, notes, ttLibre, ttLibreOfPost,
   };
 }
 
@@ -473,6 +489,7 @@ class State {
     this.splitV = Array.from({ length: D }, () => new Float64Array(pr.days.length));   // matin / après-midi d'un même poste
     this.vacV = new Float64Array(pr.vacs.length);
     this.habV = new Float64Array(pr.prefs.length);
+    this.libV = new Map();   // télétravail « si couvert » : (médecin, jour) → coût
     this.pref = 0;
     for (let s = 0; s < S; s++) for (let p = 0; p < NP; p++) this.covV[s][p] = this.covCost(s, p);
     for (let d = 0; d < D; d++) for (let w = 0; w < weeks.length; w++) this.remV[d][w] = this.remCost(d, w);
@@ -485,6 +502,16 @@ class State {
     if (pr.hasMode) for (let d = 0; d < pr.D; d++) for (let di = 0; di < pr.days.length; di++) this.splitV[d][di] = this.splitCost(d, di);
     for (let k = 0; k < pr.vacs.length; k++) this.vacV[k] = this.vacCost(k);
     for (let k = 0; k < pr.prefs.length; k++) this.habV[k] = this.habCost(k);
+    this.libV.clear();
+    pr.ttLibre.forEach((g, d) => { if (g) for (let di = 0; di < pr.days.length; di++) this.libV.set(d * 4096 + di, this.libreCost(d, di)); });
+  }
+  // télétravail « si couvert » : un jour de télétravail alors qu'un de ses postes « Préféré » n'est pas tenu comme prévu
+  libreCost(d, di) {
+    const pr = this.pr, g = pr.ttLibre[d];
+    if (!g || !g.length || !this.isTTDay(d, di)) return 0;
+    let manque = 0;
+    for (const s of pr.slotsOfDay[di]) for (const p of g) if (pr.open[s][p]) manque += Math.max(0, pr.po[p].need - this.cnt[s][p]);
+    return W.ttLibre * manque;
   }
   // même poste le matin et l'après-midi : « journée entière » souhaitée, ou « à éviter »
   splitCost(d, di) {
@@ -597,13 +624,15 @@ class State {
     for (const r of this.splitV) for (const v of r) t += v;
     for (const v of this.vacV) t += v;
     for (const v of this.habV) t += v;
+    for (const v of this.libV.values()) t += v;
     return t;
   }
   // modification brute (sans objectif)
   set(d, s, p) {
     const pr = this.pr, old = this.a[d][s];
     if (old === p) return;
-    const di = pr.slots[s].di, avant = pr.P.tt && this.isTTDay(d, di);
+    // le télétravail « en appoint » (si couvert) ne compte pas dans le maximum de médecins en télétravail par jour
+    const di = pr.slots[s].di, compte = pr.P.tt && !pr.ttLibre[d], avant = compte && this.isTTDay(d, di);
     // comptes et occupants rangés sous le poste d'origine (le jumeau télétravail occupe la même place)
     if (old >= 0) {
       const b = pr.pBase[old];
@@ -616,7 +645,7 @@ class State {
       this.gc[d][pr.pGroup[p]]++; if (pr.elig[d][p] === 2) this.pref -= W.pref;
     }
     this.a[d][s] = p;
-    if (pr.P.tt) { const apres = this.isTTDay(d, di); if (apres !== avant) this.ttDayN[di] += apres ? 1 : -1; }
+    if (compte) { const apres = this.isTTDay(d, di); if (apres !== avant) this.ttDayN[di] += apres ? 1 : -1; }
   }
   snapshot() { return this.a.map((r) => Int16Array.from(r)); }
 }
@@ -649,7 +678,7 @@ function hardOK(st, d, s) {
 // Applique une liste de changements [d, s, p] ; renvoie le delta d'objectif et un journal d'annulation (ou null si contrainte violée)
 function applyMove(st, changes) {
   const pr = st.pr;
-  const cov = new Map(), bal = new Map(), rem = new Map(), sciW = new Set(), tt = new Map(), spl = new Map(), vac = new Map(), hab = new Map();
+  const cov = new Map(), bal = new Map(), rem = new Map(), sciW = new Set(), tt = new Map(), spl = new Map(), vac = new Map(), hab = new Map(), lib = new Map();
   const journal = [];
   const pref0 = st.pref;
   for (const [d, s, p] of changes) {
@@ -667,6 +696,11 @@ function applyMove(st, changes) {
     if (pr.hasMode) { const di = pr.slots[s].di, ks = d * 4096 + di; if (!spl.has(ks)) spl.set(ks, st.splitV[d][di]); }
     for (const k of pr.slotVac[s]) if (!vac.has(k)) vac.set(k, st.vacV[k]);
     for (const k of pr.prefOfDoc[d]) if (pr.prefs[k].w === w && !hab.has(k)) hab.set(k, st.habV[k]);
+    if (pr.ttLibre.length) {
+      const di = pr.slots[s].di, marque = (dd) => { const k = dd * 4096 + di; if (!lib.has(k)) lib.set(k, st.libV.get(k) || 0); };
+      if (pr.ttLibre[d]) marque(d);
+      for (const q of [old, p]) if (q >= 0) for (const dd of pr.ttLibreOfPost[pr.pBase[q]]) marque(dd);
+    }
     journal.push([d, s, old]);
     st.set(d, s, p);
   }
@@ -678,6 +712,7 @@ function applyMove(st, changes) {
   for (const [k, v] of spl) { const d = Math.floor(k / 4096), di = k % 4096; const nv = st.splitCost(d, di); st.splitV[d][di] = nv; delta += nv - v; }
   for (const [k, v] of vac) { const nv = st.vacCost(k); st.vacV[k] = nv; delta += nv - v; }
   for (const [k, v] of hab) { const nv = st.habCost(k); st.habV[k] = nv; delta += nv - v; }
+  for (const [k, v] of lib) { const nv = st.libreCost(Math.floor(k / 4096), k % 4096); st.libV.set(k, nv); delta += nv - v; }
   const sciOld = new Map();
   for (const w of sciW) { sciOld.set(w, st.sciV[w]); const nv = st.sciCost(w); delta += nv - st.sciV[w]; st.sciV[w] = nv; }
   const undo = () => {
@@ -690,6 +725,7 @@ function applyMove(st, changes) {
     for (const [k, v] of spl) st.splitV[Math.floor(k / 4096)][k % 4096] = v;
     for (const [k, v] of vac) st.vacV[k] = v;
     for (const [k, v] of hab) st.habV[k] = v;
+    for (const [k, v] of lib) st.libV.set(k, v);
   };
   for (const [d, s] of changes) if (!hardOK(st, d, s)) { undo(); return null; }
   return { delta, undo };
@@ -859,7 +895,7 @@ function checks(pr, R) {
   if (P.tt) {
     const ttOf = (ini, s) => (seen.get(ini + "|" + s) || []).some((p) => pr.pTT[p]);
     days.forEach((dd, di) => {
-      const qui = docs.concat([...unknown]).filter((ini) => pr.slotsOfDay[di].some((s) => ttOf(ini, s)));
+      const qui = docs.concat([...unknown]).filter((ini, k) => !pr.ttLibre[k] && pr.slotsOfDay[di].some((s) => ttOf(ini, s)));
       if (P.ttMaxDay > 0 && qui.length > P.ttMaxDay) out.push(["Alerte", `${qui.length} médecins en télétravail le ${fmtDay(dd, false)} (${qui.join(", ")} ; maximum ${P.ttMaxDay})`]);
     });
     docs.forEach((ini, d) => {
@@ -867,6 +903,11 @@ function checks(pr, R) {
         const [s1, s2] = pr.slotsOfDay[di];
         const ps = [...(seen.get(ini + "|" + s1) || []), ...(seen.get(ini + "|" + s2) || [])];
         if (ps.some((p) => pr.pTT[p]) && ps.some((p) => !pr.pTT[p])) out.push(["Erreur", `${ini} en télétravail et sur site le même jour (${fmtDay(dd, false)})`]);
+        const g = pr.ttLibre[d];
+        if (g && g.length && ps.some((p) => pr.pTT[p])) {
+          const manque = g.filter((p) => pr.slotsOfDay[di].some((s) => pr.open[s][p] && pr.slotsOfDay[di] && get(s, p).length < pr.po[p].need)).map((p) => pr.po[p].code);
+          if (manque.length) out.push(["Alerte", `${ini} en télétravail (« si couvert ») le ${fmtDay(dd, false)} alors que ${manque.join(", ")} n'est pas tenu comme prévu`]);
+        }
       });
       weeks.forEach((w, wi) => {
         if (!pr.ttPossible[d][wi]) return;
