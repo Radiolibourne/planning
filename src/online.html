@@ -2178,7 +2178,7 @@ function renderMon() {
     v.innerHTML = `<div class="card empty"><p>Choisissez vos initiales pour afficher votre planning.</p><button class="b primary" id="monWho">Qui êtes-vous ?</button></div>`;
     $("monWho").onclick = openWho; return;
   }
-  // compte sans vacations (secrétariat, administrateur non médecin) : absent du classeur et du planning publié
+  // compte sans vacations (organisation, administrateur non médecin) : absent du classeur et du planning publié
   if (S.P && !doctorList().map((x) => String(x).toUpperCase()).includes(String(S.me).toUpperCase())) {
     v.innerHTML = `<div class="card empty"><p><b>Vous n'apparaissez pas dans le planning.</b></p><p class="small">Votre compte (${esc(S.me)}) n'est pas un médecin du planning : vous n'avez pas de vacations.${S.admin ? " Vous avez accès à l'administration." : ""}</p>
       <div class="row" style="justify-content:center"><a class="b" href="#general">Planning général</a>${S.admin ? `<a class="b primary" href="#admin">Administration</a>` : ""}</div></div>`;
