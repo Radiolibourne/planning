@@ -7,8 +7,7 @@ depuis jsDelivr) est remplacée par une doublure : aucun accès réseau. On vér
 - l'enchaînement dans la page : module chargé à la première photo, photo couchée remise droite, aperçu, enregistrement ;
 - le message si le module ne peut pas être téléchargé.
 """
-import io, json, math, os
-from PIL import Image
+import base64, math, os
 from playwright.sync_api import sync_playwright
 from commun import Bilan, DIST, SORTIE, chromium
 
@@ -90,11 +89,17 @@ with sync_playwright() as p:
                   ["02/11/2026", "Mme ALPHA Anne", "DA/OA", "Mr BETA Paul"], ["16/11/2026", "", "", "Mr BETA Paul"], ["23/11/2026", "", "SB/JB", ""]]) +
       """</table><p style="font-size:15px;margin-top:30px">Si vous n'arrivez pas à joindre le radiologue merci de bien vouloir appeler au 3129</p></body></html>""")
     pg.set_viewport_size({"width": 800, "height": 1130})
-    png = pg.screenshot()
-    im = Image.open(io.BytesIO(png)).convert("RGB")
+    png = base64.b64encode(pg.screenshot()).decode()
     DEBOUT, COUCHEE = os.path.join(SORTIE, "rcp_photo.jpg"), os.path.join(SORTIE, "rcp_photo_couchee.jpg")
-    im.save(DEBOUT, quality=85)
-    im.rotate(90, expand=True).save(COUCHEE, quality=85)
+    # photo debout et photo couchée (quart de tour), en JPEG, dessinées par le navigateur
+    for chemin, quart in ((DEBOUT, 0), (COUCHEE, 1)):
+        url = pg.evaluate("""async ([png, quart]) => {
+          const img = new Image(); img.src = "data:image/png;base64," + png; await img.decode();
+          const c = document.createElement("canvas"); c.width = quart ? img.height : img.width; c.height = quart ? img.width : img.height;
+          const g = c.getContext("2d"); g.translate(c.width / 2, c.height / 2); g.rotate(-quart * Math.PI / 2); g.drawImage(img, -img.width / 2, -img.height / 2);
+          return c.toDataURL("image/jpeg", 0.85); }""", [png, quart])
+        with open(chemin, "wb") as fh:
+            fh.write(base64.b64decode(url.split(",", 1)[1]))
     pg.set_viewport_size({"width": 390, "height": 844})
 
     pg.add_init_script("(() => { const D = Date, delta = new D(2026, 9, 30, 9, 0).getTime() - D.now(); class F extends D { constructor(...a) { a.length ? super(...a) : super(D.now() + delta); } static now() { return D.now() + delta; } } window.Date = F; })();")
