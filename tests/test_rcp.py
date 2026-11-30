@@ -44,14 +44,14 @@ mots = [(54, 777, 9.5, "Fait le 18 octobre 2026"), (221, 738, 14.5, "RCP "), (25
         (400, 576, 11, "t7H - 20H"), (395, 561, 10.5, "1er lundi 16H."), (396, 545, 10, "17H 3ème lundi"),
         (52, 540, 8.5, "DATE"),
         (55, 500, 10, "0z/ll/2026"), (140, 515, 10, "Mme ALPHA"), (150, 503, 10, "Anne"), (145, 488, 10, "Poste 1234"), (275, 500, 10, "DAIOA"),
-        (412, 515, 10, "Mr BETA Paul"), (418, 488, 10, "Poste 7270"),
-        (55, 440, 10, "16/LL/2026"), (412, 455, 10, "MTBETA Paul"), (418, 430, 10, "Poste 7270"),
+        (412, 515, 10, "Mr BETA Paul"), (418, 488, 10, "Poste 5101"),
+        (55, 440, 10, "16/LL/2026"), (412, 455, 10, "MTBETA Paul"), (418, 430, 10, "Poste 5101"),
         (55, 380, 10, "23/77/2026"), (275, 380, 10, "SB/]B"),
-        (120, 300, 11, "Si vous n'arrivez pas à joindre le radiologue merci de bien vouloir appeler au 3129")]
+        (120, 300, 11, "Si vous n'arrivez pas à joindre le radiologue merci de bien vouloir appeler au 5100")]
 FICHE = os.path.join(SORTIE, "rcp_novembre.pdf")
 fiche_pdf(FICHE, mots)
 FICHE2 = os.path.join(SORTIE, "rcp_novembre_bis.pdf")
-fiche_pdf(FICHE2, [m for m in mots if m[3] not in ("Mr BETA Paul", "Poste 7270", "MTBETA Paul")], compresse=False)
+fiche_pdf(FICHE2, [m for m in mots if m[3] not in ("Mr BETA Paul", "Poste 5101", "MTBETA Paul")], compresse=False)
 
 # planning publié de novembre (fait à la main), avec astreintes
 wb = Workbook(); wb.remove(wb.active)
@@ -95,8 +95,8 @@ with sync_playwright() as p:
     hl = pg.evaluate("""() => { const W = (x, y, t, s = 10) => ({ x, y, s, t });
       const mots = [W(256, 738, 'RCP NOVEMBRE 2026', 15), W(62, 621, 'SERVICE', 8), W(150, 620, 'PNEUMO'), W(280, 620, 'ORL'), W(150, 590, '16H - 17H'), W(280, 590, '13H - 14H'), W(52, 570, 'DATE', 8),
         W(55, 520, '02/11/2026'), W(140, 555, 'Mme ALPHA Anne'), W(145, 540, 'Unité 3'), W(145, 525, 'bureau 2'), W(145, 495, 'Poste 1234'), W(280, 545, 'DA'),
-        W(55, 450, '09/11/2026'), W(140, 470, 'Mr BETA Paul'), W(145, 432, 'Poste 7270'),
-        W(55, 360, '16/11/2026'), W(140, 410, 'Mr GAMMA'), W(150, 398, 'Luc'), W(145, 375, 'Poste 7349'), W(280, 410, 'Mr BETA'), W(285, 398, 'Paul'), W(282, 375, 'Poste 7270')];
+        W(55, 450, '09/11/2026'), W(140, 470, 'Mr BETA Paul'), W(145, 432, 'Poste 5101'),
+        W(55, 360, '16/11/2026'), W(140, 410, 'Mr GAMMA'), W(150, 398, 'Luc'), W(145, 375, 'Poste 5102'), W(280, 410, 'Mr BETA'), W(285, 398, 'Paul'), W(282, 375, 'Poste 5101')];
       const r = lireRcp(mots, {}, { ALPHA: 'IA', BETA: 'OB', GAMMA: 'DA' });
       return r.items.map((i) => [i.jour, r.colonnes[i.col].service, i.ini.join('/')]).sort(); }""")
     B.ok(sorted(hl) == [[2, "ORL", "DA"], [2, "PNEUMO", "IA"], [9, "PNEUMO", "OB"], [16, "ORL", "OB"], [16, "PNEUMO", "DA"]], f"lignes de hauteurs différentes : chaque nom dans sa case ({hl})")
@@ -104,8 +104,8 @@ with sync_playwright() as p:
     ab = pg.evaluate("""() => { const W = (x, y, t, s = 10) => ({ x, y, s, t });
       const mots = [W(256, 738, 'RCP NOVEMBRE 2026', 15), W(62, 621, 'SERVICE', 8), W(150, 620, 'PNEUMO'), W(280, 620, 'SENO'), W(410, 630, 'NEURO.'), W(400, 619, 'VASCULAIRE'),
         W(150, 590, 'L7h-zOH'), W(280, 590, '13h.14h'), W(410, 590, 'MARDI 12h30'), W(52, 570, 'DATE', 8),
-        W(55, 520, '0217112026'), W(140, 530, 'Mr BETA Paul'), W(145, 505, 'Poste 7270'), W(280, 520, '^Z/IB/SG'),
-        W(55, 450, '09/71/2026'), W(140, 460, 'fM r GAMMA Luc'), W(145, 435, 'Poste 7349'),
+        W(55, 520, '0217112026'), W(140, 530, 'Mr BETA Paul'), W(145, 505, 'Poste 5101'), W(280, 520, '^Z/IB/SG'),
+        W(55, 450, '09/71/2026'), W(140, 460, 'fM r GAMMA Luc'), W(145, 435, 'Poste 5102'),
         W(55, 380, 'B/rÿ2026'), W(280, 380, 'A7/JB'), W(55, 310, '30 /L712026'), W(280, 310, 'CBTB/SG')];
       const r = lireRcp(mots, { AZ: '', JB: '', SG: '', CB: '' }, { BETA: 'OB', GAMMA: 'DA' });
       return { cols: r.colonnes, it: r.items.map((i) => [i.jour, r.colonnes[i.col].service, i.ini.join('/')]).sort((a, b) => a[0] - b[0] || a[1].localeCompare(b[1])) }; }""")
@@ -156,7 +156,11 @@ with sync_playwright() as p:
     B.ok(True, "RCP d'un mois supprimées")
     # fichier qui n'est pas une fiche RCP
     pg.set_input_files("#upRcp", PLANNING); pg.wait_for_function("document.querySelector('#rcpMsg').innerText.includes('Non lu')", timeout=8000)
-    B.ok("PDF" in pg.inner_text("#rcpMsg"), "fichier non PDF refusé avec un message clair")
+    B.ok("aucune fiche RCP" in pg.inner_text("#rcpMsg"), f"classeur Excel sans fiche RCP refusé avec un message clair ({pg.inner_text('#rcpMsg')})")
+    TXT = os.path.join(SORTIE, "notes.txt"); open(TXT, "w").write("bonjour")
+    pg.evaluate("document.querySelector('#rcpMsg').innerText = ''")
+    pg.set_input_files("#upRcp", TXT); pg.wait_for_function("document.querySelector('#rcpMsg').innerText.includes('Non lu')", timeout=8000)
+    B.ok("PDF, Excel" in pg.inner_text("#rcpMsg"), f"autre fichier refusé avec les formats acceptés ({pg.inner_text('#rcpMsg')})")
     # apparence choisie sur l'appareil
     pg.evaluate("location.hash = '#cal'"); pg.wait_for_selector("#appCard")
     pg.click('#appCard [data-pal="bleu"]'); pg.click('#appCard [data-mode="dark"]')

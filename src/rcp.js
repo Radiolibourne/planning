@@ -2,7 +2,7 @@
 // pdfMots(bytes)  → mots du PDF avec leur position : [{x, y, s, t}] (y vers le haut, comme dans le PDF)
 // lireRcp(mots, medecins, alias) → {mois, an, colonnes, items, inconnus, avert}
 // Les fiches sont des tableaux : une ligne par date (colonne de gauche), une colonne par RCP (service + horaire),
-// dans chaque case le ou les radiologues, en initiales (« SG/MDP ») ou en nom (« Mr GUERRAB Ayoub, Poste 7349 »).
+// dans chaque case le ou les radiologues, en initiales (« SA/OB ») ou en nom (« Mr ALPHA Paul, Poste 1234 »).
 
 const RCP_MOIS = ["JANVIER", "FEVRIER", "MARS", "AVRIL", "MAI", "JUIN", "JUILLET", "AOUT", "SEPTEMBRE", "OCTOBRE", "NOVEMBRE", "DECEMBRE"];
 const sansAccents = (s) => String(s ?? "").normalize("NFD").replace(/[̀-ͯ]/g, "");
@@ -24,7 +24,7 @@ async function inflerZlib(u8) {
 async function pdfFlux(bytes) {
   const u8 = bytes instanceof Uint8Array ? bytes : new Uint8Array(bytes);
   const txt = octetsEnTexte(u8);
-  if (!txt.startsWith("%PDF")) throw new Error("Ce fichier n'est pas un PDF.");
+  if (!txt.startsWith("%PDF")) throw new Error("format non reconnu (PDF, Excel .xlsx ou photo attendus).");
   const out = [];
   const re = /\bstream\r?\n/g;
   let m;
@@ -274,7 +274,19 @@ function jourRcp(t) {
   return j >= 1 && j <= 31 ? j : null;
 }
 
-// Initiales collées ou mal lues (« EBISG », « JBlMDP », « sG/]B/EB ») découpées selon les initiales connues
+// Jour d'une date « a/b/aaaa » lue en clair, d'après le mois de la fiche : jour/mois (« 07/12/2026 ») ou
+// mois/jour (fiche Excel affichée à l'américaine : « 12/7/2026 ») ; sinon lecture tolérante (jourRcp)
+function jourDate(t, mois) {
+  const m = /^\s*(\d{1,2})\s*[\/.-]\s*(\d{1,2})\s*[\/.-]\s*(?:\d{4}|\d{2})\b/.exec(String(t));
+  if (m && mois) {
+    const a = +m[1], b = +m[2];
+    if (b === mois && a >= 1 && a <= 31) return a;
+    if (a === mois && b >= 1 && b <= 31) return b;
+  }
+  return jourRcp(t);
+}
+
+// Initiales collées ou mal lues (« OBISA », « IBlSD », « sA/1B/OB ») découpées selon les initiales connues
 function decouperInitiales(brut, connues) {
   const s = sansAccents(brut).toUpperCase().replace(/\]/g, "J").replace(/\^/g, "A").replace(/[72]/g, "Z").replace(/0/g, "O").replace(/5/g, "S").replace(/8/g, "B").replace(/[^A-Z\/|1!]/g, "");
   const set = new Set(connues.map((x) => x.toUpperCase()));
@@ -369,8 +381,10 @@ function lireRcp(mots, medecins = {}, alias = {}) {
   const gauche = M.filter((w) => w.x < xMaxDates && w.y < (date ? date.y : svc.y) - 2).sort((a, b) => b.y - a.y);
   for (const w of gauche) {
     const voisins = gauche.filter((v) => Math.abs(v.y - w.y) < 3 && v !== w && v.x > w.x).sort((a, b) => a.x - b.x);
-    const txt = w.t + voisins.map((v) => v.t).join("");
-    let j = jourRcp(txt);
+    // numéro de ligne d'Excel à gauche de la date (capture d'écran) : la date est lue avec son propre mot
+    if (/^\s*\d{1,2}\s*$/.test(w.t) && voisins.some((v) => /^\s*\S{1,3}\s*[\/.]\s*\S{1,3}\s*[\/.]\s*(20\d\d|2O\d\d)/.test(v.t))) continue;
+    const txt = /20\d\d|2O\d\d/.test(w.t) ? w.t : w.t + voisins.map((v) => v.t).join("");
+    let j = jourDate(txt, mois);
     // « 0217112026 » : barres lues comme des chiffres ; « B/rÿ2026 » : jour illisible (déduit plus bas des lignes voisines)
     if (!j && /^\s*[0-3OoDQ]?[0-9OoQD]?.{0,6}(20\d\d|2O\d\d)\s*$/.test(txt.replace(/\s+/g, "")) && txt.replace(/\s+/g, "").length >= 7) {
       const m = /^([0-3OoQD])([0-9OoQD])(?:[17lI|\/])/.exec(txt.replace(/\s+/g, ""));
@@ -407,14 +421,10 @@ function lireRcp(mots, medecins = {}, alias = {}) {
     const k = colDe(w); if (k < 0) continue;
     cols[k].horaire = ((cols[k].horaire || "") + " " + w.t).trim();
   }
-  const propre = (h) => String(h || "").replace(/(^|[\s-])([0-9OoZzlLtI]{1,2})(?=\s*[hH](?:\b|\d|-))/g, (m, p, d) => p + d.replace(/[Oo]/g, "0").replace(/[Zz]/g, "2").replace(/[lLtI]/g, "1")).replace(/(\d\s*H\s*\d*)\s*\.\s*(?=\d)/gi, "$1-").replace(/(^|[\s-])t(?=\d)/g, "$11").replace(/(\d)\s*H\s*-\s*(\d)/gi, "$1h-$2").replace(/(\d)H\b/gi, "$1h").replace(/(\d)H(\d)/gi, "$1h$2")
-    .replace(/\s*-\s*/g, "-").replace(/(\d+h)\.?\s+(\d+h)/g, "$1-$2").replace(/\s+/g, " ").replace(/TUNDI/i, "LUNDI").trim();
-  const colonnes = cols.map((c) => ({ service: c.service, horaire: propre(c.horaire) }));
+  const colonnes = cols.map((c) => ({ service: c.service, horaire: propreHoraire(c.horaire) }));
   // cases
-  const connues = Object.keys(medecins);
-  const parNom = {};   // NOM → INI d'après le nom saisi dans les paramètres
-  for (const [ini, nom] of Object.entries(medecins)) for (const p of sansAccents(nom).toUpperCase().split(/[^A-Z]+/)) if (p.length >= 3) (parNom[p] = parNom[p] || []).push(ini);
-  const items = [], inconnus = new Set();
+  const ctx = contexteCases(medecins, alias);
+  const items = [];
   const bandes = lignesDates.map((l, r) => ({
     haut: r ? (lignesDates[r - 1].y + l.y) / 2 : yPremiere,
     bas: r < lignesDates.length - 1 ? (l.y + lignesDates[r + 1].y) / 2 : l.y - (r ? (lignesDates[r - 1].y - l.y) / 2 : 30) }));
@@ -449,33 +459,147 @@ function lireRcp(mots, medecins = {}, alias = {}) {
       const ws = dansLigne.filter((w) => colDe(w) === k).sort(ordre);
       if (!ws.length) return;
       const brut = ws.map((w) => w.t.trim()).join(" ").replace(/\s+/g, " ");
-      const sans = brut.replace(/\b(po[s5]i?te|poste)\s*[\d.,O]+/gi, " ").replace(/\b[\d.,]{3,}\b/g, " ");
-      const ini = [], inc = [];
-      // 1. noms (« Mr COUSSY Alexis ») : mot en majuscules d'au moins 3 lettres
-      const noms = [], toks = sansAccents(sans).split(/\s+/).filter(Boolean).map((t) => t.replace(/^[a-z|!.,'’]+(?=M)/, ""));
-      for (let t = 0; t < toks.length; t++) {
-        let suite = -1;
-        const colle = /^M[RT]([A-Z]{3,})$/.exec(toks[t]);   // « MTGUERRAB »
-        if (colle) { toks[t] = colle[1]; suite = t; }
-        else if (toks[t] === "M" && /^[rRtT]$/.test(toks[t + 1] || "")) suite = t + 2;
-        else if (/^(MR|MT|MME|MLLE|DR|M\.)$/i.test(toks[t])) suite = t + 1;
-        if (suite < 0) continue;
-        let nom = "", u = suite;
-        while (u < toks.length && /^[A-Z'-]+$/.test(toks[u]) && !(toks[u].length === 1 && /^[a-z]/.test(toks[u + 1] || ""))) nom += toks[u++];
-        if (nom.length >= 3) { noms.push(nom); t = u - 1; }
-      }
-      for (const nom of noms) {
-        const a = alias[nom] || ((parNom[nom] || []).length === 1 ? parNom[nom][0] : null);
-        if (a) ini.push(a); else { inc.push(nom); inconnus.add(nom); }
-      }
-      // 2. initiales (« SG/AG/MDP »)
-      if (!noms.length) {
-        const d = decouperInitiales(sans, connues);
-        if (d && d.length) ini.push(...d);
-        else if (sans.trim()) { inc.push(sans.trim()); avert.push(`${l.jour}/${mois} ${c.service} : « ${brut} » non reconnu`); }
-      }
-      items.push({ jour: l.jour, col: k, brut, ini: [...new Set(ini)], inconnus: inc });
+      const { ini, inc } = lireCase(brut, ctx, `${l.jour}/${mois} ${c.service}`);
+      items.push({ jour: l.jour, col: k, brut, ini, inconnus: inc });
     });
   });
-  return { mois, an, colonnes, items, inconnus: [...inconnus], avert };
+  return { mois, an, colonnes, items, inconnus: [...ctx.inconnus], avert: avert.concat(ctx.avert) };
+}
+
+// Horaire d'une colonne remis au propre : « 16H - 17H » → « 16h-17h », chiffres mal lus (« t7H », « 1OH »)
+function propreHoraire(h) {
+  return String(h || "").replace(/(^|[\s-])([0-9OoZzlLtI]{1,2})(?=\s*[hH](?:\b|\d|-))/g, (m, p, d) => p + d.replace(/[Oo]/g, "0").replace(/[Zz]/g, "2").replace(/[lLtI]/g, "1")).replace(/(\d\s*H\s*\d*)\s*\.\s*(?=\d)/gi, "$1-").replace(/(^|[\s-])t(?=\d)/g, "$11").replace(/(\d)\s*H\s*-\s*(\d)/gi, "$1h-$2").replace(/(\d)H\b/gi, "$1h").replace(/(\d)H(\d)/gi, "$1h$2")
+    .replace(/\s*-\s*/g, "-").replace(/(\d+h)\.?\s+(\d+h)/g, "$1-$2").replace(/\s+/g, " ").replace(/TUNDI/i, "LUNDI").trim();
+}
+
+// Ce qu'il faut pour lire les cases : initiales connues, noms de famille des fiches médecins, alias des imports précédents
+function contexteCases(medecins, alias) {
+  const parNom = {};   // NOM → INI d'après le nom saisi dans les paramètres
+  for (const [ini, nom] of Object.entries(medecins)) for (const p of sansAccents(nom).toUpperCase().split(/[^A-Z]+/)) if (p.length >= 3) (parNom[p] = parNom[p] || []).push(ini);
+  return { connues: Object.keys(medecins), parNom, alias: alias || {}, inconnus: new Set(), avert: [] };
+}
+
+// Une case : noms (« Mr ALPHA Paul Poste 1234 ») ou initiales (« SA/OB/DA ») → { ini, inc }
+function lireCase(brut, ctx, lieu) {
+  const sans = brut.replace(/\b(po[s5]i?te|poste)\s*[\d.,O]+/gi, " ").replace(/\b[\d.,]{3,}\b/g, " ");
+  const ini = [], inc = [];
+  // 1. noms (« Mr ALPHA Paul ») : mot en majuscules d'au moins 3 lettres
+  const noms = [], toks = sansAccents(sans).split(/\s+/).filter(Boolean).map((t) => t.replace(/^[a-z|!.,'’]+(?=M)/, ""));
+  for (let t = 0; t < toks.length; t++) {
+    let suite = -1;
+    const colle = /^M[RT]([A-Z]{3,})$/.exec(toks[t]);   // « MTALPHA »
+    if (colle) { toks[t] = colle[1]; suite = t; }
+    else if (toks[t] === "M" && /^[rRtT]$/.test(toks[t + 1] || "")) suite = t + 2;
+    else if (/^(MR|MT|MME|MLLE|DR|M\.)$/i.test(toks[t])) suite = t + 1;
+    if (suite < 0) continue;
+    let nom = "", u = suite;
+    const parts = [];
+    while (u < toks.length && /^[A-Z'-]+$/.test(toks[u]) && !(toks[u].length === 1 && /^[a-z]/.test(toks[u + 1] || ""))) { parts.push(toks[u]); nom += toks[u++]; }
+    if (nom.length >= 3) { noms.push({ nom, parts }); t = u - 1; }
+  }
+  const trouve = (n) => ctx.alias[n] || ((ctx.parNom[n] || []).length === 1 ? ctx.parNom[n][0] : null);
+  for (const { nom, parts } of noms) {
+    // nom en plusieurs mots (« DE GAMMA ») : le nom entier, sinon un de ses mots (« GAMMA » de la fiche médecin)
+    const a = trouve(nom) || parts.filter((p) => p.replace(/[^A-Z]/g, "").length >= 3).map(trouve).find(Boolean);
+    if (a) ini.push(a); else { inc.push(nom); ctx.inconnus.add(nom); }
+  }
+  // 2. initiales (« SA/OB/DA »)
+  if (!noms.length) {
+    const d = decouperInitiales(sans, ctx.connues);
+    if (d && d.length) ini.push(...d);
+    else if (sans.trim()) { inc.push(sans.trim()); ctx.avert.push(`${lieu} : « ${brut} » non reconnu`); }
+  }
+  return { ini: [...new Set(ini)], inc };
+}
+
+// ---------------------------------------------------------------- Fiches RCP en Excel (lues case par case, sans approximation)
+// Un onglet = une fiche : titre « RCP <MOIS> <ANNÉE> » (sinon mois du nom de fichier ou de l'onglet + année des dates),
+// case « SERVICE » (en-têtes des colonnes à sa droite), horaires entre l'en-tête et la 1re date, dates dans la colonne
+// de « SERVICE » (date Excel ou texte « 07/12/2026 » / « 12/7/2026 »), une date pouvant couvrir plusieurs lignes fusionnées.
+// ws : onglet lu par readXlsx (get, getFusion, plages) ; defaut : texte où chercher le mois (nom du fichier).
+function lireRcpFeuille(ws, medecins = {}, alias = {}, defaut = "") {
+  const txt = (v) => (v === null || v === undefined ? "" : String(v)).replace(/\s+/g, " ").trim();
+  const U = (v) => sansAccents(txt(v)).toUpperCase();
+  const serie = (v) => (typeof v === "number" && v > 30000 && v < 80000 ? new Date(Math.round((v - 25569) * 864e5)) : null);
+  let mois = null, an = null, rS = 0, cS = 0;
+  for (const [k, v] of ws.cells) {
+    const [r, c] = k.split(",").map(Number), u = U(v);
+    const m = /RCP\s+([A-Z]+)\s+(\d{4})/.exec(u);
+    if (m && RCP_MOIS.includes(m[1]) && !mois) { mois = RCP_MOIS.indexOf(m[1]) + 1; an = +m[2]; }
+    if (u === "SERVICE" && (!rS || r < rS)) { rS = r; cS = c; }
+  }
+  if (!rS) return null;   // onglet sans fiche RCP
+  // dates de la colonne de gauche
+  const dates = [];
+  for (let r = rS + 1; r <= ws.maxRow; r++) {
+    const v = ws.get(r, cS);
+    if (v === null) continue;
+    const d = serie(v);
+    if (d) dates.push({ r, d });
+    else if (/\d{1,2}\s*[\/.-]\s*\d{1,2}\s*[\/.-]\s*\d{2,4}/.test(txt(v))) dates.push({ r, t: txt(v) });
+  }
+  if (!mois) {   // mois du nom du fichier ou de l'onglet, année des dates
+    const m = new RegExp("\\b(" + RCP_MOIS.join("|") + ")\\b").exec(U(defaut));
+    const d0 = dates.find((x) => x.d);
+    if (m) { mois = RCP_MOIS.indexOf(m[1]) + 1; an = d0 ? d0.d.getUTCFullYear() : null; }
+    if (!an) { const y = /\b(20\d\d)\b/.exec(U(defaut)) || dates.map((x) => /(20\d\d)/.exec(x.t || "")).find(Boolean); an = y ? +y[1] : null; }
+    if (!mois && d0) { mois = d0.d.getUTCMonth() + 1; an = d0.d.getUTCFullYear(); }
+  }
+  if (!mois || !an) throw new Error("Mois introuvable : le titre « RCP <MOIS> <ANNÉE> » n'a pas été trouvé.");
+  const avert = [];
+  const lignes = [];
+  for (const x of dates) {
+    let jour = 0;
+    if (x.d) {
+      if (x.d.getUTCMonth() + 1 !== mois || x.d.getUTCFullYear() !== an) { avert.push(`date du ${x.d.getUTCDate()}/${x.d.getUTCMonth() + 1}/${x.d.getUTCFullYear()} hors du mois de la fiche : ignorée`); continue; }
+      jour = x.d.getUTCDate();
+    } else jour = jourDate(x.t, mois) || 0;
+    lignes.push({ r: x.r, jour });
+  }
+  if (!lignes.some((l) => l.jour)) throw new Error("Aucune date reconnue dans la colonne de gauche.");
+  deduireJours(lignes, an, mois);
+  // lignes de chaque date : la zone fusionnée de la case date, sinon jusqu'à la date suivante (au plus la hauteur de la précédente)
+  const plage = (r, c) => (ws.plages || []).find(([r1, c1, r2, c2]) => r >= r1 && r <= r2 && c >= c1 && c <= c2);
+  lignes.sort((a, b) => a.r - b.r);
+  lignes.forEach((l, i) => {
+    const p = plage(l.r, cS), suiv = lignes[i + 1];
+    l.r2 = p ? p[2] : suiv ? suiv.r - 1 : l.r + (i ? lignes[i - 1].r2 - lignes[i - 1].r : 0);
+    if (suiv && l.r2 >= suiv.r) l.r2 = suiv.r - 1;
+  });
+  // colonnes : en-têtes à droite de « SERVICE » (une case fusionnée sur plusieurs colonnes ne compte qu'une fois)
+  const r1 = lignes[0].r;
+  const cols = [];
+  for (let c = cS + 1; c <= ws.maxCol; c++) {
+    const p = plage(rS, c);
+    if (p && p[1] !== c) continue;
+    const service = txt(ws.get(rS, c)).replace(/[-.]\s+(?=[A-Z])/g, "-");
+    if (!service) continue;
+    const horaire = [];
+    for (let r = rS + 1; r < r1; r++) { const h = txt(ws.get(r, c)); if (h && !/^(HEURES?|DATE)$/i.test(h)) horaire.push(h); }
+    cols.push({ c, c2: p ? p[3] : c, service, horaire: propreHoraire(horaire.join(" ")) });
+  }
+  if (!cols.length) throw new Error("Aucune colonne (service) trouvée à droite de « SERVICE ».");
+  const ctx = contexteCases(medecins, alias);
+  const items = [];
+  for (const l of lignes) cols.forEach((col, k) => {
+    const morceaux = [];
+    for (let r = l.r; r <= l.r2; r++) for (let c = col.c; c <= col.c2; c++) { const v = txt(ws.get(r, c)); if (v) morceaux.push(v); }
+    if (!morceaux.length) return;
+    const brut = morceaux.join(" ");
+    const { ini, inc } = lireCase(brut, ctx, `${l.jour}/${mois} ${col.service}`);
+    items.push({ jour: l.jour, col: k, brut, ini, inconnus: inc });
+  });
+  return { mois, an, colonnes: cols.map((c) => ({ service: c.service, horaire: c.horaire })), items, inconnus: [...ctx.inconnus], avert: avert.concat(ctx.avert) };
+}
+
+// Toutes les fiches d'un classeur (un onglet par jour de RCP, par exemple) → [{ ...fiche, onglet }]
+function lireRcpClasseur(sheets, medecins = {}, alias = {}, nomFichier = "") {
+  const lots = [], erreurs = [];
+  for (const [nom, ws] of Object.entries(sheets)) {
+    try { const r = lireRcpFeuille(ws, medecins, alias, nomFichier + " " + nom); if (r) lots.push({ ...r, onglet: nom }); }
+    catch (e) { erreurs.push(`onglet « ${nom} » : ${e.message}`); }
+  }
+  if (!lots.length) throw new Error(erreurs[0] || "aucune fiche RCP dans ce classeur (case « SERVICE » introuvable).");
+  for (const e of erreurs) lots[0].avert.push(e);
+  return lots;
 }

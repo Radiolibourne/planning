@@ -27,7 +27,7 @@ semaine("DU 2 NOVEMBRE AU 6 NOVEMBRE", "SEMAINE DU 2 NOVEMBRE 2026 AU 6 NOVEMBRE
     (10, 2): "DA/OB*/ INTERNE", (10, 3): "DA/SC", (10, 6): "DB/OC",
     (19, 8): "OA",                                  # salle le jeudi matin -> arthrographies
     (15, 2): "SD", (15, 3): "RAYANN",
-    (23, 4): "Réunion de service à 13h30", (23, 8): "MDP Bureau", (24, 8): "Staff IRM à 13h30",
+    (23, 4): "Réunion de service à 13h30", (23, 8): "ZQX Bureau", (24, 8): "Staff IRM à 13h30",
     (31, 8): "IB(mat)/DA/ SB(off à récup : le 19/11)",
     (32, 2): "IA", (32, 8): "OB", (32, 10): "Rayann",
 }, fusions=("B7:C7", "D23:E23", "F10:F11", "H31:I31"))

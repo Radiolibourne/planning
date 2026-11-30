@@ -1432,14 +1432,14 @@ ul.demacc .b { font-size: 14px; }
       <div class="card" id="rcpCard">
         <h2>RCP</h2>
         <p class="sub">Chaque radiologue voit ses RCP dans Mon planning, et toutes dans Général → RCP.</p>
-        <p class="aide" hidden><b>Importer la fiche</b> : déposez les fiches RCP du service (PDF scannés ou photos, plusieurs à la fois possible). Photo : fiche bien à plat, entière dans le cadre, nette et sans reflet. La photo est lue sur votre appareil (rien n'est envoyé) ; la première fois, le module de lecture (environ 5 Mo) est téléchargé. Vérifiez toujours l'aperçu : une case mal lue se corrige ensuite dans « Modifier ». <b>Générer</b> : l'appli répartit les RCP du mois entre les radiologues inscrits, en équilibrant par RCP puis au total (12 derniers mois compris) ; ne sont pas proposés les absents, les médecins en repos, affectés à Sainte-Foy ou Blaye ce jour-là, ou d'astreinte pour une RCP à partir de 17h ; mode « tous les présents » pour la séno. <b>Modifier</b> : changez les radiologues, ajoutez ou supprimez une RCP d'un mois déjà enregistré.</p>
+        <p class="aide" hidden><b>Importer la fiche</b> : déposez les fiches RCP du service (fichier Excel, PDF scannés ou photos, plusieurs à la fois possible). Le fichier Excel est le plus sûr : il est lu case par case, tous ses onglets d'un coup. Photo : fiche bien à plat, entière dans le cadre, nette et sans reflet. La photo est lue sur votre appareil (rien n'est envoyé) ; la première fois, le module de lecture (environ 5 Mo) est téléchargé. Vérifiez toujours l'aperçu : une case mal lue se corrige ensuite dans « Modifier ». <b>Générer</b> : l'appli répartit les RCP du mois entre les radiologues inscrits, en équilibrant par RCP puis au total (12 derniers mois compris) ; ne sont pas proposés les absents, les médecins en repos, affectés à Sainte-Foy ou Blaye ce jour-là, ou d'astreinte pour une RCP à partir de 17h ; mode « tous les présents » pour la séno. <b>Modifier</b> : changez les radiologues, ajoutez ou supprimez une RCP d'un mois déjà enregistré.</p>
         <div class="seg rcpmodes" role="group" aria-label="RCP">
-          <button type="button" data-rcpmode="import" title="Importer la fiche RCP du service (PDF ou photo)">Importer</button>
+          <button type="button" data-rcpmode="import" title="Importer la fiche RCP du service (Excel, PDF ou photo)">Importer</button>
           <button type="button" data-rcpmode="gen">Générer</button>
           <button type="button" data-rcpmode="modif">Modifier</button>
         </div>
         <div class="rcpmode" id="rcpImport" data-mode="import">
-          <div class="row"><label class="b primary" style="cursor:pointer">Choisir les fiches RCP (PDF ou photos)<input type="file" id="upRcp" accept="application/pdf,.pdf,image/*" multiple hidden></label></div>
+          <div class="row"><label class="b primary" style="cursor:pointer">Choisir les fiches RCP (PDF, Excel ou photos)<input type="file" id="upRcp" accept="application/pdf,.pdf,.xlsx,application/vnd.openxmlformats-officedocument.spreadsheetml.sheet,image/*" multiple hidden></label></div>
           <div id="rcpApercu"></div>
         </div>
         <div class="rcpmode" id="rcpGenCard" data-mode="gen">
@@ -4001,6 +4001,10 @@ $("upRcp").addEventListener("change", async (e) => {
   for (const [n, f] of files.entries()) {
     if (f.size > 40e6) { erreurs.push(`${f.name} : fichier trop volumineux`); continue; }
     try {
+      if (estExcel(f)) {   // fiche Excel : chaque onglet avec une case « SERVICE » est une fiche, lue case par case
+        for (const res of lireRcpClasseur(await readXlsx(await f.arrayBuffer()), medecins, alias, f.name)) { res.nom = `${f.name} (${res.onglet})`; lots.push(res); }
+        continue;
+      }
       const photo = estPhoto(f);
       const res = photo ? await lirePhotoRcp(f, medecins, alias, (t) => setMsg(msg, `${files.length > 1 ? `Fiche ${n + 1}/${files.length} : ` : ""}${t}`))
         : lireRcp(await pdfMots(new Uint8Array(await f.arrayBuffer())), medecins, alias);
@@ -4024,6 +4028,7 @@ const OCR_URL = {
   lang: "https://cdn.jsdelivr.net/npm/@tesseract.js-data/fra@1.0.0/4.0.0_best_int",
 };
 let OCR_LIB = null, OCR_WORKER = null, OCR_SUIVI = null;
+const estExcel = (f) => /\.xlsx$/i.test(f.name) || /spreadsheetml/.test(f.type);
 const estPhoto = (f) => /^image\//.test(f.type) || /\.(jpe?g|png|heic|heif|webp|gif|bmp|tiff?)$/i.test(f.name);
 function ocrLib() {
   if (window.Tesseract) return Promise.resolve(window.Tesseract);
@@ -4096,7 +4101,7 @@ async function lirePhotoRcp(f, medecins, alias, suivi) {
     finally { OCR_SUIVI = null; }
     try {
       const res = lireRcp(motsDepuisOcr(ocrLignes(data)), medecins, alias);
-      if (prep.hl && prep.hl < 22) res.avert.unshift("photo de faible résolution (lettres petites) : rapprochez-vous de la fiche pour une meilleure lecture");
+      if (prep.hl && prep.hl < 13) res.avert.unshift("photo de faible résolution (lettres petites) : rapprochez-vous de la fiche pour une meilleure lecture");
       res.photo = true;
       return res;
     } catch (e) { err = err || e; if (!/introuvable/i.test(e.message)) throw e; }

@@ -21,10 +21,10 @@ MOTS = [(54, 777, 9.5, "Fait le 18 octobre 2026"), (221, 738, 14.5, "RCP"), (256
         (400, 576, 11, "17H-20H"), (395, 561, 10.5, "1er lundi 16H-17H"), (396, 545, 10, "3ème lundi"),
         (52, 540, 8.5, "DATE"),
         (55, 500, 10, "02/11/2026"), (140, 515, 10, "Mme ALPHA"), (150, 503, 10, "Anne"), (145, 488, 10, "Poste 1234"), (275, 500, 10, "DAJOA"),
-        (412, 515, 10, "Mr BETA Paul"), (418, 488, 10, "Poste 7270"),
-        (55, 440, 10, "16/11/2026"), (412, 455, 10, "Mr BETA Paul"), (418, 430, 10, "Poste 7270"),
-        (55, 380, 10, "23/11/2026"), (275, 380, 10, "SB/JB"),
-        (120, 300, 11, "Si vous n'arrivez pas à joindre le radiologue merci de bien vouloir appeler au 3129")]
+        (412, 515, 10, "Mr BETA Paul"), (418, 488, 10, "Poste 5101"),
+        (55, 440, 10, "16/11/2026"), (412, 455, 10, "Mr BETA Paul"), (418, 430, 10, "Poste 5101"),
+        (55, 380, 10, "23/11/2026"), (275, 380, 10, "SB/OB"),
+        (120, 300, 11, "Si vous n'arrivez pas à joindre le radiologue merci de bien vouloir appeler au 5100")]
 
 
 def ocr_simule(angle_deg=2.0, echelle=3.2):
@@ -86,8 +86,8 @@ with sync_playwright() as p:
       <table style="border-collapse:collapse;width:100%;font-size:16px">""" + "".join(
         "<tr>" + "".join(f'<td style="border:2px solid #000;padding:14px;text-align:center">{c}</td>' for c in r) + "</tr>"
         for r in [["SERVICE", "PNEUMO", "SENO", "URO"], ["", "16H-17H", "LUNDI 13H-14H", "17H-20H"], ["DATE", "", "", ""],
-                  ["02/11/2026", "Mme ALPHA Anne", "DA/OA", "Mr BETA Paul"], ["16/11/2026", "", "", "Mr BETA Paul"], ["23/11/2026", "", "SB/JB", ""]]) +
-      """</table><p style="font-size:15px;margin-top:30px">Si vous n'arrivez pas à joindre le radiologue merci de bien vouloir appeler au 3129</p></body></html>""")
+                  ["02/11/2026", "Mme ALPHA Anne", "DA/OA", "Mr BETA Paul"], ["16/11/2026", "", "", "Mr BETA Paul"], ["23/11/2026", "", "SB/OB", ""]]) +
+      """</table><p style="font-size:15px;margin-top:30px">Si vous n'arrivez pas à joindre le radiologue merci de bien vouloir appeler au 5100</p></body></html>""")
     pg.set_viewport_size({"width": 800, "height": 1130})
     png = base64.b64encode(pg.screenshot()).decode()
     DEBOUT, COUCHEE = os.path.join(SORTIE, "rcp_photo.jpg"), os.path.join(SORTIE, "rcp_photo_couchee.jpg")
@@ -152,11 +152,11 @@ with sync_playwright() as p:
     }""")
     B.ok(lu["aligne"] < 3 and lu["seno"], f"photo redressée : les mots d'une même ligne sont à la même hauteur ({lu['aligne']:.1f} points) ; « sENO » → SENO")
     it = {(i[0], i[1]): i[2] for i in lu["items"]}
-    B.ok(lu["cols"][:2] == ["PNEUMO 16h-17h", "SENO LUNDI 13h-14h"] and it == {(2, "PNEUMO"): "ALPHA", (2, "SENO"): "DA/OA", (2, "URO"): "BETA", (16, "URO"): "BETA", (23, "SENO"): "SB/JB"},
+    B.ok(lu["cols"][:2] == ["PNEUMO 16h-17h", "SENO LUNDI 13h-14h"] and it == {(2, "PNEUMO"): "ALPHA", (2, "SENO"): "DA/OA", (2, "URO"): "BETA", (16, "URO"): "BETA", (23, "SENO"): "SB/OB"},
          f"fiche lue depuis la photo : colonnes, dates, initiales (« DAJOA » → DA/OA), noms ({lu['items']})")
     sans = pg.evaluate("""() => { const mots = motsDepuisOcr(ocrLignes(window.__OCR_DONNEES)).filter((m) => m.t !== 'SERVICE');
       const r = lireRcp(mots, { DA: '', OA: '', SB: '' }, {}); return r.items.map((i) => [i.jour, r.colonnes[i.col].service, i.ini.join('/') || i.inconnus.join(',')]); }""")
-    B.ok(sorted(map(tuple, sans)) == sorted({(2, "PNEUMO", "ALPHA"), (2, "SENO", "DA/OA"), (2, "URO", "BETA"), (16, "URO", "BETA"), (23, "SENO", "SB/JB")}),
+    B.ok(sorted(map(tuple, sans)) == sorted({(2, "PNEUMO", "ALPHA"), (2, "SENO", "DA/OA"), (2, "URO", "BETA"), (16, "URO", "BETA"), (23, "SENO", "SB/OB")}),
          f"case « SERVICE » non lue sur la photo : tableau retrouvé par la colonne des dates ({sans})")
 
     # --- dans la page : photo couchée, remise droite, module chargé à la demande
@@ -175,7 +175,7 @@ with sync_playwright() as p:
     pg.select_option('[data-rcp-alias="ALPHA"]', "IA"); pg.select_option('[data-rcp-alias="BETA"]', "OB")
     pg.click("#rcpSave"); pg.wait_for_function("S.rcp && S.rcp.items && S.rcp.items.length === 5", timeout=8000)
     rc = pg.evaluate("S.rcp.items.map((x) => [ymd(x.d).d, x.service, x.ini.join('/')])")
-    B.ok([2, "SENO", "DA/OA"] in rc and [16, "URO", "OB"] in rc and [23, "SENO", "SB/JB"] in rc, f"RCP de la photo enregistrées ({rc})")
+    B.ok([2, "SENO", "DA/OA"] in rc and [16, "URO", "OB"] in rc and [23, "SENO", "SB/OB"] in rc, f"RCP de la photo enregistrées ({rc})")
 
     # --- photo debout : lue directement ; photo sans tableau reconnaissable : message clair
     pg.evaluate("window.__OCR_APPELS = []")
