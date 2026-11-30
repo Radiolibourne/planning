@@ -23,6 +23,7 @@ etapes = [
     ("Règles du service", [sys.executable, os.path.join(ICI, "test_regles_service.py")]),
     ("Import du planning fait à la main", [sys.executable, os.path.join(ICI, "test_import_manuel.py")]),
     ("RCP et astreintes", [sys.executable, os.path.join(ICI, "test_rcp.py")]),
+    ("RCP en photo", [sys.executable, os.path.join(ICI, "test_rcp_photo.py")]),
     ("Générateur d'astreintes", [sys.executable, os.path.join(ICI, "test_astreintes.py")]),
     ("Hors ligne : astreintes", [sys.executable, os.path.join(ICI, "test_hors_ligne_astreintes.py")]),
     ("Compteurs de congés", [sys.executable, os.path.join(ICI, "test_conges.py")]),

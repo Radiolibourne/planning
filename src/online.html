@@ -1432,14 +1432,14 @@ ul.demacc .b { font-size: 14px; }
       <div class="card" id="rcpCard">
         <h2>RCP</h2>
         <p class="sub">Chaque radiologue voit ses RCP dans Mon planning, et toutes dans Général → RCP.</p>
-        <p class="aide" hidden><b>Importer la fiche</b> : déposez les fiches RCP du service (PDF scannés, plusieurs à la fois possible). <b>Générer</b> : l'appli répartit les RCP du mois entre les radiologues inscrits, en équilibrant par RCP puis au total (12 derniers mois compris) ; ne sont pas proposés les absents, les médecins en repos, affectés à Sainte-Foy ou Blaye ce jour-là, ou d'astreinte pour une RCP à partir de 17h ; mode « tous les présents » pour la séno. <b>Modifier</b> : changez les radiologues, ajoutez ou supprimez une RCP d'un mois déjà enregistré.</p>
+        <p class="aide" hidden><b>Importer la fiche</b> : déposez les fiches RCP du service (PDF scannés ou photos, plusieurs à la fois possible). Photo : fiche bien à plat, entière dans le cadre, nette et sans reflet. La photo est lue sur votre appareil (rien n'est envoyé) ; la première fois, le module de lecture (environ 5 Mo) est téléchargé. Vérifiez toujours l'aperçu : une case mal lue se corrige ensuite dans « Modifier ». <b>Générer</b> : l'appli répartit les RCP du mois entre les radiologues inscrits, en équilibrant par RCP puis au total (12 derniers mois compris) ; ne sont pas proposés les absents, les médecins en repos, affectés à Sainte-Foy ou Blaye ce jour-là, ou d'astreinte pour une RCP à partir de 17h ; mode « tous les présents » pour la séno. <b>Modifier</b> : changez les radiologues, ajoutez ou supprimez une RCP d'un mois déjà enregistré.</p>
         <div class="seg rcpmodes" role="group" aria-label="RCP">
-          <button type="button" data-rcpmode="import" title="Importer la fiche RCP du service (PDF)">Importer</button>
+          <button type="button" data-rcpmode="import" title="Importer la fiche RCP du service (PDF ou photo)">Importer</button>
           <button type="button" data-rcpmode="gen">Générer</button>
           <button type="button" data-rcpmode="modif">Modifier</button>
         </div>
         <div class="rcpmode" id="rcpImport" data-mode="import">
-          <div class="row"><label class="b primary" style="cursor:pointer">Choisir les fiches RCP (PDF)<input type="file" id="upRcp" accept="application/pdf,.pdf" multiple hidden></label></div>
+          <div class="row"><label class="b primary" style="cursor:pointer">Choisir les fiches RCP (PDF ou photos)<input type="file" id="upRcp" accept="application/pdf,.pdf,image/*" multiple hidden></label></div>
           <div id="rcpApercu"></div>
         </div>
         <div class="rcpmode" id="rcpGenCard" data-mode="gen">
@@ -3974,6 +3974,7 @@ function rcpApercu() {
       ${inconnus.length ? `<p class="small" style="margin:8px 0 4px"><b>Noms à associer à des initiales</b> (retenus pour les prochains imports) :</p>
         <div class="row" style="gap:6px">${inconnus.map((n) => `<label class="f" style="min-width:140px">${esc(n)}<select data-rcp-alias="${esc(n)}">${opts(choix[n])}</select></label>`).join("")}</div>` : ""}
       ${avert.length ? `<p class="small" style="margin:8px 0 0;color:var(--warn)">À vérifier : ${avert.map(esc).join(" ; ")}</p>` : ""}
+      ${lots.some((l) => l.photo) ? `<p class="small" style="margin:8px 0 0">Lu depuis une photo : comparez avec la fiche, une case peut manquer ou être mal lue (à corriger ensuite dans « Modifier »).</p>` : ""}
     </div>
     <div class="tablewrap sem"><table class="rcpt"><thead><tr><th>Date</th><th>RCP</th><th>Radiologue(s)</th></tr></thead><tbody>
     ${lignes.map(({ d, c, it }) => `<tr><td class="jr">${JC[weekday(d)]} ${fmtDay(d, false)}</td><td>${esc(libRcp(c.service))}<div class="small muted">${esc(horaireRcp(c.horaire, d))}</div></td><td>${[...it.ini.map(esc), ...it.inconnus.map((n) => (choix[n] ? `<b>${esc(choix[n])}</b>` : `<span class="tag err">${esc(n)} ?</span>`))].join(" / ") || "—"}</td></tr>`).join("")}
@@ -3997,15 +3998,111 @@ $("upRcp").addEventListener("change", async (e) => {
   for (const i of doctorList()) medecins[i] = (S.P && S.P.docs[i] && S.P.docs[i].nom) || "";
   const alias = (S.rcp && S.rcp.alias) || {};
   const lots = [], erreurs = [];
-  for (const f of files) {
-    if (f.size > 20e6) { erreurs.push(`${f.name} : fichier trop volumineux`); continue; }
-    try { const res = lireRcp(await pdfMots(new Uint8Array(await f.arrayBuffer())), medecins, alias); res.nom = f.name; lots.push(res); }
-    catch (err) { erreurs.push(`${f.name} : ${err.message}`); }
+  for (const [n, f] of files.entries()) {
+    if (f.size > 40e6) { erreurs.push(`${f.name} : fichier trop volumineux`); continue; }
+    try {
+      const photo = estPhoto(f);
+      const res = photo ? await lirePhotoRcp(f, medecins, alias, (t) => setMsg(msg, `${files.length > 1 ? `Fiche ${n + 1}/${files.length} : ` : ""}${t}`))
+        : lireRcp(await pdfMots(new Uint8Array(await f.arrayBuffer())), medecins, alias);
+      res.nom = f.name; lots.push(res);
+    } catch (err) { console.error(err); erreurs.push(`${f.name} : ${err.message}`); }
   }
+  ocrFin();
   RCP_ATTENTE = lots.length ? { lots, inconnus: [...new Set(lots.flatMap((l) => l.inconnus))], choix: {} } : null;
   rcpApercu();
   setMsg(msg, erreurs.length ? `Non lu : ${erreurs.join(" ; ")}` : "", erreurs.length ? "err" : "");
 });
+// ---------------------------------------------------------------- Fiches RCP en photo
+// Reconnaissance du texte faite dans le navigateur par Tesseract.js (chargé seulement à la première photo, depuis jsDelivr) :
+// la photo ne quitte pas l'appareil. Préparation : réduction ou agrandissement (lettres d'environ 34 pixels, 12 millions
+// de pixels au plus), redressement, seuil local (éclairage inégal), traits du tableau effacés. Les mots reconnus sont
+// ramenés au repère des fiches PDF (motsDepuisOcr) puis lus par lireRcp, comme un PDF.
+const OCR_URL = {
+  lib: "https://cdn.jsdelivr.net/npm/tesseract.js@5.1.1/dist/tesseract.min.js",
+  worker: "https://cdn.jsdelivr.net/npm/tesseract.js@5.1.1/dist/worker.min.js",
+  core: "https://cdn.jsdelivr.net/npm/tesseract.js-core@5.1.1",
+  lang: "https://cdn.jsdelivr.net/npm/@tesseract.js-data/fra@1.0.0/4.0.0_best_int",
+};
+let OCR_LIB = null, OCR_WORKER = null, OCR_SUIVI = null;
+const estPhoto = (f) => /^image\//.test(f.type) || /\.(jpe?g|png|heic|heif|webp|gif|bmp|tiff?)$/i.test(f.name);
+function ocrLib() {
+  if (window.Tesseract) return Promise.resolve(window.Tesseract);
+  if (!OCR_LIB) OCR_LIB = new Promise((ok, ko) => {
+    const sc = document.createElement("script");
+    sc.src = OCR_URL.lib; sc.async = true;
+    sc.onload = () => (window.Tesseract ? ok(window.Tesseract) : ko(new Error("module de lecture des photos indisponible")));
+    sc.onerror = () => { OCR_LIB = null; sc.remove(); ko(new Error("le module de lecture des photos n'a pas pu être téléchargé (connexion ?)")); };
+    document.head.appendChild(sc);
+  });
+  return OCR_LIB;
+}
+async function ocrWorker() {
+  if (OCR_WORKER) return OCR_WORKER;
+  const T = await ocrLib();
+  OCR_WORKER = await T.createWorker("fra", 1, {
+    workerPath: OCR_URL.worker, corePath: OCR_URL.core, langPath: OCR_URL.lang,
+    logger: (m) => { if (OCR_SUIVI && m && m.status === "recognizing text") OCR_SUIVI(Math.round((m.progress || 0) * 100)); },
+  });
+  await OCR_WORKER.setParameters({ tessedit_pageseg_mode: "11" });   // texte épars (cases d'un tableau)
+  return OCR_WORKER;
+}
+function ocrFin() { if (OCR_WORKER) { const w = OCR_WORKER; OCR_WORKER = null; w.terminate().catch(() => {}); } }
+function chargerImage(f) {
+  return new Promise((ok, ko) => {
+    const url = URL.createObjectURL(f), img = new Image();
+    img.onload = () => { URL.revokeObjectURL(url); ok(img); };
+    img.onerror = () => { URL.revokeObjectURL(url); ko(new Error("image illisible (format non pris en charge par ce navigateur ?)")); };
+    img.src = url;
+  });
+}
+// Photo prête pour la reconnaissance : canvas noir et blanc, redressé ; quart = nombre de quarts de tour appliqués
+function preparerPhoto(img, quart, cible = 34, maxPix = 12e6) {
+  const W0 = img.naturalWidth, H0 = img.naturalHeight;
+  const dessiner = (w, h, rot) => {
+    const sw = quart % 2 ? h : w, sh = quart % 2 ? w : h;
+    const c = document.createElement("canvas"); c.width = sw; c.height = sh;
+    const g = c.getContext("2d", { willReadFrequently: true });
+    g.fillStyle = "#fff"; g.fillRect(0, 0, sw, sh);
+    g.translate(sw / 2, sh / 2); g.rotate(rot + quart * Math.PI / 2); g.drawImage(img, -w / 2, -h / 2, w, h);
+    return { c, g, w: sw, h: sh };
+  };
+  // 1. petite image : inclinaison, sens, taille des lettres
+  const zs = 1000 / Math.max(W0, H0), p = dessiner(Math.round(W0 * zs), Math.round(H0 * zs), 0);
+  const bs = seuilLocal(grisDe(p.g.getImageData(0, 0, p.w, p.h).data, p.w * p.h), p.w, p.h, Math.max(9, Math.round(p.w / 30)));
+  const inc = inclinaison(bs, p.w, p.h);
+  const hl = hauteurLettres(effacerTraits(bs, p.w, p.h), p.w, p.h) / zs;   // en pixels de la photo
+  let z = hl ? cible / hl : 3000 / Math.max(W0, H0);
+  z = Math.min(z, 2.5, Math.sqrt(maxPix / (W0 * H0)));
+  // 2. pleine taille, redressée
+  const q = dessiner(Math.round(W0 * z), Math.round(H0 * z), -inc.angle);
+  const d = q.g.getImageData(0, 0, q.w, q.h);
+  const b = effacerTraits(seuilLocal(grisDe(d.data, q.w * q.h), q.w, q.h, Math.max(15, Math.round(q.w / 40))), q.w, q.h);
+  for (let i = 0, j = 0; i < q.w * q.h; i++, j += 4) { const v = b[i] ? 0 : 255; d.data[j] = d.data[j + 1] = d.data[j + 2] = v; d.data[j + 3] = 255; }
+  q.g.putImageData(d, 0, 0);
+  return { canvas: q.c, debout: inc.debout, hl };
+}
+async function lirePhotoRcp(f, medecins, alias, suivi) {
+  suivi("préparation de la photo…");
+  const img = await chargerImage(f);
+  await new Promise((r) => setTimeout(r, 20));
+  let prep = preparerPhoto(img, 0), essais = prep.debout ? [0, 1, 3] : [1, 3, 0], err = null;
+  suivi("chargement du module de lecture…");
+  const w = await ocrWorker();
+  for (const [k, quart] of essais.entries()) {
+    if (k || quart) { suivi("photo retournée, nouvel essai…"); await new Promise((r) => setTimeout(r, 20)); prep = preparerPhoto(img, quart); }
+    OCR_SUIVI = (pc) => suivi(`lecture du texte… ${pc} %`);
+    let data;
+    try { ({ data } = await w.recognize(prep.canvas, {}, { blocks: true, text: false, hocr: false, tsv: false })); }
+    finally { OCR_SUIVI = null; }
+    try {
+      const res = lireRcp(motsDepuisOcr(ocrLignes(data)), medecins, alias);
+      if (prep.hl && prep.hl < 22) res.avert.unshift("photo de faible résolution (lettres petites) : rapprochez-vous de la fiche pour une meilleure lecture");
+      res.photo = true;
+      return res;
+    } catch (e) { err = err || e; if (!/introuvable/i.test(e.message)) throw e; }
+  }
+  throw new Error(`${err.message.replace(/\.$/, "")} — photo nette, fiche entière et bien éclairée ?`);
+}
 async function rcpEnregistrer() {
   const msg = $("rcpMsg");
   if (!RCP_ATTENTE || !needOnline(msg)) return;
@@ -4642,7 +4739,7 @@ const ONGLETS = {
       { i: 6, l: "Priorité jusqu'au minimum", t: "prio", aide: "1 = couvert en premier ; 9 = fermé en premier s'il manque des médecins." },
       { i: 7, l: "Priorité au-delà du minimum", t: "prio" }, { i: 8, l: "Remarque", t: "text" },
       { l: "Ouvert", t: "demis" },
-      { h: "Matin + après-midi", l: "Même médecin le matin et l'après-midi", t: "mj", aide: "Interdit : une demi-journée par jour au plus. Journée entière : le même médecin toute la journée." },
+      { h: "Matin + après-midi", l: "Même médecin le matin et l'après-midi", t: "mj", aide: "Interdit : une demi-journée par jour au plus. Journée entière : le même médecin toute la journée si possible. Journée entière obligatoire : jamais en demi-journée (si personne ne peut tenir la journée, le poste ferme)." },
       { h: "Télétravail possible", l: "Télétravail", t: "tt3", aide: "Toujours : ce poste ne se fait qu'en télétravail." }],
     resume: (g) => `<b>${esc(g(0))}</b> ${esc(g(1))} <div class="meta">${esc(g(2))} · ${esc(g(4) || 1)} méd.${+g(5) && +g(5) !== +g(4) ? ` (min ${esc(g(5))})` : ""} · priorité ${esc(g(6) || "—")} · ${g("demis")}/10 demi-journées${g("tt") ? ` · télétravail${/^t/.test(low(g("ttv"))) ? " toujours" : ""}` : ""}${g("mj") ? ` · ${esc(g("mj").toLowerCase())}` : ""}</div>` },
   "Sites": { titre: "Sites et horaires", sous: "Horaires des vacations ; l'adresse apparaît dans les calendriers des téléphones.", ajout: "Ajouter un site",
@@ -4753,7 +4850,7 @@ function regOptions(t, v) {
   else if (t === "demi") opts = ["Matin", "Après-midi"];
   else if (t === "prio") opts = ["1", "2", "3", "4", "5", "6", "7", "8", "9"];
   else if (t === "ouinon") opts = ["Oui", "Non"];
-  else if (t === "mj") opts = ["", "Interdit", "Éviter", "Journée entière"];
+  else if (t === "mj") opts = ["", "Interdit", "Éviter", "Journée entière", "Journée entière obligatoire"];
   else if (t === "tt3") opts = ["Non", "Oui", "Toujours"];
   else if (t === "typepref") opts = ["Poste", "Libre"];
   else if (t === "demiopt") opts = ["", "Matin", "Après-midi"];

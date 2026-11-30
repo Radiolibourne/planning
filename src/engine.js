@@ -115,7 +115,8 @@ function readParams(S) {
       code, label: norm(ws.get(r, 2)) || code, site: norm(ws.get(r, 3)), group: norm(ws.get(r, 4)) || code,
       need: needN, min: mn, prioMin: pm, prioSup: int(ws.get(r, 8), pm), opens, opensWeek,
       remote: /^(o|x|t)/.test(ttv), remoteOnly: ttv.startsWith("t"),   // « Toujours » : seulement en télétravail
-      journee: mj.startsWith("interdit") ? "demi" : mj.startsWith("evit") ? "eviter" : mj.startsWith("journee") ? "journee" : "",
+      // « Journée entière obligatoire » : jamais en demi-journée (contrainte dure) ; « Journée entière » : souhaitée
+      journee: mj.startsWith("interdit") ? "demi" : mj.startsWith("evit") ? "eviter" : mj.startsWith("journee") ? (mj.includes("oblig") ? "entiere" : "journee") : "",
     };
   }
   const posteCodes = Object.keys(P.postes);
@@ -396,6 +397,13 @@ function buildProblem(P) {
       ttFixeJour[di].push(d);
     });
   });
+  const pMode = po.map((x, i) => po[pBase[i]].journee || "");
+  const hasMode = pMode.some(Boolean), hasEntiere = pMode.includes("entiere");
+  // poste en journée entière obligatoire : proposé seulement si le médecin peut le tenir aussi l'autre demi-journée
+  // (quand le poste y est ouvert) ; sinon, jamais en demi-journée
+  if (hasEntiere) for (let pass = 0; pass < 2; pass++) for (let d = 0; d < D; d++) for (const [s1, s2] of slotsOfDay)
+    for (const [s, o] of [[s1, s2], [s2, s1]])
+      choices[d][s] = choices[d][s].filter((p) => pMode[p] !== "entiere" || !open[o][pBase[p]] || choices[d][o].some((q) => pBase[q] === pBase[p]));
   const availHalf = docs.map((_, d) => status[d].filter((x) => x === "").length);
   const refAvail = Math.max(1, ...availHalf);
   const balScale = availHalf.map((a) => refAvail / Math.max(a, 1));
@@ -435,8 +443,6 @@ function buildProblem(P) {
     } else fixed[d][s] = p;
   }
   // même médecin matin et après-midi : mode du poste d'origine
-  const pMode = po.map((x, i) => po[pBase[i]].journee || "");
-  const hasMode = pMode.some(Boolean);
 
   // vacations spécialisées : une instance par vacation et par semaine
   const vacs = [], slotVac = slots.map(() => []);
@@ -502,7 +508,7 @@ function buildProblem(P) {
   return {
     P, days, weeks, weekType, slots, docs, postes, po, D, S, NP, pIdx, groups, pGroup, pSite, pRemote, pTT, pBase, ttPossible, status, open,
     elig, choices, balScale, slotsOfDay, daysOfWeek, remotePossible, availDays, sci, sciSlots, refIdx, refPossible,
-    sciAnyPossible, fixed, warnings, infos, pMode, hasMode, vacs, slotVac, prefs, prefOfDoc, notes, ttLibre, ttLibreOfPost, ttAppSeul, ttHab, ttFixeJour,
+    sciAnyPossible, fixed, warnings, infos, pMode, hasMode, hasEntiere, vacs, slotVac, prefs, prefOfDoc, notes, ttLibre, ttLibreOfPost, ttAppSeul, ttHab, ttFixeJour,
   };
 }
 
@@ -698,6 +704,10 @@ function hardOK(st, d, s) {
   const p1 = st.a[d][s1], p2 = st.a[d][s2];
   if (P.oneSite && p1 >= 0 && p2 >= 0 && pr.pSite[p1] !== pr.pSite[p2]) return false;
   if (p1 >= 0 && p2 >= 0 && pr.pBase[p1] === pr.pBase[p2] && pr.pMode[p1] === "demi") return false;
+  // journée entière obligatoire : le même poste le matin et l'après-midi quand il est ouvert les deux (sauf affectation imposée)
+  if (pr.hasEntiere && pr.fixed[d][s1] === -2 && pr.fixed[d][s2] === -2)
+    for (const [pa, so, pb] of [[p1, s2, p2], [p2, s1, p1]])
+      if (pa >= 0 && pr.pMode[pa] === "entiere" && pr.open[so][pr.pBase[pa]] && (pb < 0 || pr.pBase[pb] !== pr.pBase[pa])) return false;
   const w = slot.w;
   if (P.tt) {
     // un jour de télétravail ne se mélange pas avec une présence sur site
@@ -873,7 +883,7 @@ async function solve(pr, timeLimitSec, onProgress, seed = 12345, maxIter = null)
         for (const s of pr.slotsOfDay[di]) {
           const opts = pr.choices[d][s].filter((p) => pr.pSite[p] === site);
           // même poste toute la journée (postes « journée entière », déplacements)
-          const p = p0 >= 0 && opts.includes(p0) && rng() < 0.6 ? p0 : opts.length && rng() < 0.9 ? pick(opts) : -1;
+          const p = p0 >= 0 && opts.includes(p0) && (pr.pMode[p0] === "entiere" || rng() < 0.6) ? p0 : opts.length && rng() < 0.9 ? pick(opts) : -1;
           p0 = p;
           const c = proposeChange(st, d, s, p, rng);
           if (!c) { changes = null; break; }
@@ -998,6 +1008,8 @@ function checks(pr, R) {
   if (pr.hasMode) docs.forEach((ini, d) => days.forEach((dd, di) => {
     const [s1, s2] = pr.slotsOfDay[di];
     const b1 = new Set((seen.get(ini + "|" + s1) || []).map((p) => pr.pBase[p])), b2 = (seen.get(ini + "|" + s2) || []).map((p) => pr.pBase[p]);
+    for (const b of new Set([...b1, ...b2])) if (pr.pMode[b] === "entiere" && b1.has(b) !== b2.includes(b) && pr.open[pr.slotsOfDay[di][b1.has(b) ? 1 : 0]][b])
+      out.push(["Alerte", `${ini} sur ${postes[b]} une demi-journée seulement le ${fmtDay(dd, false)} (poste en journée entière obligatoire)`]);
     for (const b of b2) if (b1.has(b) && pr.pMode[b] === "demi") out.push(["Erreur", `${ini} sur ${postes[b]} le matin et l'après-midi le ${fmtDay(dd, false)} (une seule demi-journée par jour sur ce poste)`]);
   }));
   // vacations spécialisées

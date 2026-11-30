@@ -124,6 +124,145 @@ async function pdfMots(bytes) {
   return mots;
 }
 
+// ---------------------------------------------------------------- Photos des fiches (préparation avant la reconnaissance)
+// Image en niveaux de gris (RGBA → 1 octet par pixel)
+function grisDe(rgba, n) {
+  const g = new Uint8Array(n);
+  for (let i = 0, j = 0; i < n; i++, j += 4) g[i] = (rgba[j] * 77 + rgba[j + 1] * 150 + rgba[j + 2] * 29) >> 8;
+  return g;
+}
+// Seuil local (Bradley) : 1 = encre, quand le pixel est nettement plus sombre que la moyenne autour de lui
+// (éclairage inégal d'une photo). Somme cumulée en entiers 32 bits (jusqu'à 16 millions de pixels).
+function seuilLocal(g, w, h, fen, T = 0.15) {
+  const W = w + 1, I = new Uint32Array(W * (h + 1));
+  for (let y = 0; y < h; y++) { let s = 0; for (let x = 0; x < w; x++) { s += g[y * w + x]; I[(y + 1) * W + x + 1] = I[y * W + x + 1] + s; } }
+  const b = new Uint8Array(w * h), r = fen >> 1;
+  for (let y = 0; y < h; y++) {
+    const y0 = Math.max(0, y - r), y1 = Math.min(h - 1, y + r);
+    for (let x = 0; x < w; x++) {
+      const x0 = Math.max(0, x - r), x1 = Math.min(w - 1, x + r), n = (x1 - x0 + 1) * (y1 - y0 + 1);
+      const s = I[(y1 + 1) * W + x1 + 1] - I[y0 * W + x1 + 1] - I[(y1 + 1) * W + x0] + I[y0 * W + x0];
+      b[y * w + x] = g[y * w + x] * n <= s * (1 - T) ? 1 : 0;
+    }
+  }
+  return b;
+}
+// Inclinaison des lignes de texte (radians, ± 10°) par profil de projection ; debout = faux si la fiche est couchée
+function inclinaison(b, w, h) {
+  const pts = [], pas = Math.max(1, Math.round(Math.max(w, h) / 700));
+  for (let y = 0; y < h; y += pas) for (let x = 0; x < w; x += pas) if (b[y * w + x]) pts.push(x, y);
+  const score = (a, q) => {
+    const sn = Math.sin(a), cs = Math.cos(a), H = new Float64Array(Math.ceil(2 * (w + h) / pas) + 4);
+    for (let i = 0; i < pts.length; i += 2) {
+      const x = q ? pts[i + 1] : pts[i], y = q ? pts[i] : pts[i + 1];
+      H[Math.round((-x * sn + y * cs) / pas + (w + h) / pas)]++;
+    }
+    let s = 0; for (const v of H) s += v * v;
+    return s;
+  };
+  let best = 0, bestS = -1, bestQ = -1;
+  for (let d = -80; d <= 80; d++) {
+    const a = d * 0.125 * Math.PI / 180, sc = score(a, false);
+    if (sc > bestS) { bestS = sc; best = a; }
+    if (d % 4 === 0) bestQ = Math.max(bestQ, score(a, true));
+  }
+  return { angle: best, debout: bestS >= bestQ * 0.9 };
+}
+// Traits du tableau effacés (passages d'encre très longs, petits trous comblés) : la reconnaissance lit mal le texte encadré
+function effacerTraits(b, w, h) {
+  const m = new Uint8Array(w * h), trou = 3, minH = Math.round(w / 6), minV = Math.round(h / 8);
+  for (let y = 0; y < h; y++) {
+    let x = 0;
+    while (x < w) {
+      if (!b[y * w + x]) { x++; continue; }
+      let e = x, vide = 0;
+      while (e < w && vide <= trou) { if (b[y * w + e]) vide = 0; else vide++; e++; }
+      const fin = e - vide;
+      if (fin - x >= minH) for (let k = x; k < fin; k++) m[y * w + k] = 1;
+      x = Math.max(e, x + 1);
+    }
+  }
+  for (let x = 0; x < w; x++) {
+    let y = 0;
+    while (y < h) {
+      if (!b[y * w + x]) { y++; continue; }
+      let e = y, vide = 0;
+      while (e < h && vide <= trou) { if (b[e * w + x]) vide = 0; else vide++; e++; }
+      const fin = e - vide;
+      if (fin - y >= minV) for (let k = y; k < fin; k++) m[k * w + x] = 1;
+      y = Math.max(e, y + 1);
+    }
+  }
+  const out = b.slice();
+  for (let i = 0; i < w * h; i++) if (m[i]) {
+    out[i] = 0; const x = i % w;
+    if (x > 0) out[i - 1] = 0; if (x < w - 1) out[i + 1] = 0; if (i >= w) out[i - w] = 0; if (i + w < w * h) out[i + w] = 0;
+  }
+  return out;
+}
+// Hauteur des lettres (pixels) : taches d'encre de taille de caractère, 60e centile ; 0 si trop peu de taches
+function hauteurLettres(b, w, h) {
+  const vu = new Uint8Array(w * h), hs = [];
+  for (let i = 0; i < w * h; i++) {
+    if (!b[i] || vu[i]) continue;
+    let y0 = h, y1 = 0, x0 = w, x1 = 0, n = 0; const pile = [i]; vu[i] = 1;
+    while (pile.length) {
+      const j = pile.pop(), x = j % w, y = (j - x) / w; n++;
+      if (y < y0) y0 = y; if (y > y1) y1 = y; if (x < x0) x0 = x; if (x > x1) x1 = x;
+      if (x > 0 && b[j - 1] && !vu[j - 1]) { vu[j - 1] = 1; pile.push(j - 1); }
+      if (x < w - 1 && b[j + 1] && !vu[j + 1]) { vu[j + 1] = 1; pile.push(j + 1); }
+      if (y > 0 && b[j - w] && !vu[j - w]) { vu[j - w] = 1; pile.push(j - w); }
+      if (y < h - 1 && b[j + w] && !vu[j + w]) { vu[j + w] = 1; pile.push(j + w); }
+    }
+    const hh = y1 - y0 + 1, ww = x1 - x0 + 1;
+    if (hh >= 3 && hh <= h / 20 && ww <= 3 * hh && ww >= hh / 6 && n >= 4) hs.push(hh);
+  }
+  hs.sort((a, c) => a - c);
+  return hs.length >= 20 ? hs[Math.floor(hs.length * 0.6)] : 0;
+}
+
+// Lignes reconnues dans une photo (Tesseract.js : data.blocks → paragraphes → lignes → mots, ou data.lines)
+function ocrLignes(data) {
+  if (data && Array.isArray(data.blocks) && data.blocks.length) return data.blocks.flatMap((b) => (b.paragraphs || []).flatMap((p) => p.lines || []));
+  return (data && data.lines) || [];
+}
+
+// Mots d'une photo dans le repère des fiches PDF (comme pdfMots) : x vers la droite, y vers le haut, en « points »,
+// l'échelle étant fixée par la hauteur médiane des mots (≈ texte en corps 10, comme les fiches scannées),
+// la photo redressée d'après l'inclinaison médiane des lignes de texte. lignes : [{ baseline, words: [{ text, bbox, baseline, confidence }] }]
+function motsDepuisOcr(lignes) {
+  const angles = [];
+  for (const l of lignes) {
+    const b = l.baseline, w = l.words || [];
+    if (!b || !(b.x1 - b.x0 > 0)) continue;
+    const h = w.length ? Math.max(1, ...w.map((m) => m.bbox.y1 - m.bbox.y0)) : 1;
+    if (b.x1 - b.x0 >= 4 * h) angles.push(Math.atan2(b.y1 - b.y0, b.x1 - b.x0));
+  }
+  angles.sort((a, b) => a - b);
+  let a = angles.length ? angles[angles.length >> 1] : 0;
+  if (Math.abs(a) > 0.2) a = 0;   // plus de 11° : photo à remettre droite (essayé ailleurs par quart de tour)
+  const cos = Math.cos(a), sin = Math.sin(a);
+  const bruts = [];
+  for (const l of lignes) for (const w of l.words || []) {
+    const t = String(w.text || "").trim(), b = w.bbox;
+    const conf = w.confidence ?? 100;
+    if (!t || !b || /^[|_\-—–=~.,:;'"`°*]+$/.test(t) || conf < 10) continue;   // restes de traits, taches
+    const bl = w.baseline && w.baseline.has_baseline !== false && w.baseline.x1 > w.baseline.x0 ? w.baseline : null;
+    const yb = bl ? bl.y0 + (bl.y1 - bl.y0) * ((b.x0 - bl.x0) / (bl.x1 - bl.x0)) : b.y1;
+    const larg = (b.x1 - b.x0) * cos, haut = Math.max(1, (b.y1 - b.y0) * cos - Math.abs((b.x1 - b.x0) * sin));
+    const maj = (t.match(/[A-ZÀ-Þ]/g) || []).length, min = (t.match(/[a-zß-ÿ]/g) || []).length;
+    const tt = maj >= 2 && maj >= min ? t.toUpperCase() : t;   // « sENO » → « SENO » (reconnaissance d'une photo)
+    bruts.push({ x: b.x0 * cos + yb * sin, y: -b.x0 * sin + yb * cos, larg, haut, t: tt, n: t.replace(/[^0-9A-Za-zÀ-ÿ]/g, "").length, conf });
+  }
+  if (!bruts.length) return [];
+  let hs = bruts.filter((m) => m.n >= 2 && m.conf >= 60).map((m) => m.haut);
+  if (hs.length < 5) hs = bruts.filter((m) => m.n >= 2).map((m) => m.haut);
+  hs.sort((p, q) => p - q);
+  const k = 7.5 / (hs.length ? hs[hs.length >> 1] : bruts[0].haut);
+  const yMax = Math.max(...bruts.map((m) => m.y));
+  return bruts.map((m) => ({ x: m.x * k, y: (yMax - m.y) * k + 40, s: (m.haut * k) / 0.75, l: m.larg * k, t: m.t }));
+}
+
 // Jour du mois lu dans une date abîmée par la reconnaissance : « 0t/70/2026 » → 1, « 73/LO/2026 » → 13, « 7s/70 » → 15
 function jourRcp(t) {
   const m = /^\s*([0-3OoQDtlLIi|\]!7Zz])\s*([0-9OoQDtlLIi|\]!SsZzgB?])\s*(?:[\/.]|[17lLI|](?=[0-9OoLlt]{2}\s*[\/.]))/.exec(t);
@@ -139,18 +278,21 @@ function jourRcp(t) {
 function decouperInitiales(brut, connues) {
   const s = sansAccents(brut).toUpperCase().replace(/\]/g, "J").replace(/\^/g, "A").replace(/[72]/g, "Z").replace(/0/g, "O").replace(/5/g, "S").replace(/8/g, "B").replace(/[^A-Z\/|1!]/g, "");
   const set = new Set(connues.map((x) => x.toUpperCase()));
-  const sep = new Set(["/", "|", "1", "!", "I", "L"]);
+  const sep = new Set(["/", "|", "1", "!", "I", "L", "J"]);   // J : barre lue « J » (« DAJOA », « DA/JOA »)
+  // confusions de la reconnaissance : lettre attendue → lettres lues à sa place
+  const conf = { J: "IT", I: "LT", B: "E8RS", D: "OQ", O: "DQC", C: "GO", G: "C", E: "BF", S: "5", Z: "27", A: "4" };
   const best = new Array(s.length + 1).fill(null);   // best[i] = {res, saut} pour s[0..i)
   best[0] = { res: [], saut: 0 };
   for (let i = 0; i < s.length; i++) {
     if (!best[i]) continue;
     const cand = (j, res, saut) => { if (!best[j] || saut < best[j].saut || (saut === best[j].saut && res.length < best[j].res.length)) best[j] = { res, saut }; };
     if (sep.has(s[i])) cand(i + 1, best[i].res, best[i].saut + (s[i] === "/" ? 0 : 1));
+    if (/[A-Z]/.test(s[i]) && s[i] === s[i + 1]) cand(i + 1, best[i].res, best[i].saut + 1);   // lettre doublée (« SSB/IB »)
     for (let L = 2; L <= 5 && i + L <= s.length; L++) {
       const w = s.slice(i, i + L);
-      const proche = !set.has(w) && [...set].find((x) => x.length === L && [...x].every((ch, q) => ch === w[q] || (ch === "J" && /[IT]/.test(w[q])) || (ch === "I" && w[q] === "L")));
+      const proche = !set.has(w) && [...set].find((x) => x.length === L && [...x].every((ch, q) => ch === w[q] || (conf[ch] || "").includes(w[q])));
       if (set.has(w)) cand(i + L, [...best[i].res, w], best[i].saut);
-      else if (proche) cand(i + L, [...best[i].res, proche], best[i].saut + 0.5);   // « IB », « TB » → JB
+      else if (proche) cand(i + L, [...best[i].res, proche], best[i].saut + 0.5 * [...proche].filter((ch, q) => ch !== w[q]).length);   // « IB », « TB » → JB ; « SE » → SB
       else if (L === 2 && /^[A-Z]{2}$/.test(w)) cand(i + L, [...best[i].res, w], best[i].saut + 1);   // initiales inconnues du site (ex. médecin parti)
     }
     cand(i + 1, best[i].res, best[i].saut + 3);   // caractère illisible
@@ -184,11 +326,26 @@ function deduireJours(lignes, an, mois) {
   for (let i = lignes.length - 1; i >= 0; i--) if (!lignes[i].jour) lignes.splice(i, 1);
 }
 
+// Case « SERVICE » non lue (photo) : repère déduit de la colonne des dates (mots « JJ/MM/AAAA » alignés à gauche)
+// et de la ligne d'en-tête (la plus haute du tableau à droite de cette colonne, sous le titre).
+function repereSansService(M, yTitre) {
+  const dates = M.filter((w) => /20\d\d|2O\d\d/.test(w.u) && /^\s*\S{1,3}\s*[\/.|1lI]/.test(w.u) && w.u.replace(/\s/g, "").length >= 7 && (yTitre === null || w.y < yTitre));
+  if (dates.length < 2) return null;
+  // colonne la plus fournie (dates alignées à gauche, ± 40 points)
+  let col = [];
+  for (const d of dates) { const c = dates.filter((x) => Math.abs(x.x - d.x) < 40); if (c.length > col.length) col = c; }
+  if (col.length < 2) return null;
+  const x1 = Math.min(...col.map((w) => w.x)), x2 = Math.max(...col.map((w) => w.x + w.w)), yHaut = Math.max(...col.map((w) => w.y));
+  const entete = M.filter((w) => w.x > x2 + 5 && w.y > yHaut + 5 && (yTitre === null || w.y < yTitre - 5));
+  if (!entete.length) return null;
+  return { x: x1, w: x2 - x1, y: Math.max(...entete.map((w) => w.y)), u: "SERVICE", t: "SERVICE", s: 8 };
+}
+
 // Tableau RCP lu depuis les mots du PDF
 // medecins : {INI: nom complet ou ""} ; alias : {NOM_EN_MAJUSCULES: INI} retenus lors des imports précédents
 function lireRcp(mots, medecins = {}, alias = {}) {
   const avert = [];
-  const M = mots.map((w) => ({ ...w, u: sansAccents(w.t).toUpperCase().trim(), w: Math.max(4, 0.52 * w.s * w.t.length) }));
+  const M = mots.map((w) => ({ ...w, u: sansAccents(w.t).toUpperCase().trim(), w: w.l > 0 ? w.l : Math.max(4, 0.52 * w.s * w.t.length) }));
   // titre : « RCP OCTOBRE 2026 »
   const groupes = [];
   for (const w of M.slice().sort((a, b) => b.y - a.y)) {
@@ -196,13 +353,14 @@ function lireRcp(mots, medecins = {}, alias = {}) {
     if (g) g.mots.push(w); else groupes.push({ y: w.y, mots: [w] });
   }
   const lignesTitre = groupes.map((g) => g.mots.sort((a, b) => a.x - b.x).map((w) => w.u).join(" "));
-  let mois = null, an = null;
-  for (const l of lignesTitre) {
-    const m = /RCP\s+([A-Z]+)\s+(\d{4})/.exec(l.replace(/\s+/g, " "));
-    if (m && RCP_MOIS.includes(m[1])) { mois = RCP_MOIS.indexOf(m[1]) + 1; an = +m[2]; break; }
+  let mois = null, an = null, yTitre = null;
+  for (let i = 0; i < lignesTitre.length; i++) {
+    const m = /RCP\s+([A-Z]+)\s+(\d{4})/.exec(lignesTitre[i].replace(/\s+/g, " "));
+    if (m && RCP_MOIS.includes(m[1])) { mois = RCP_MOIS.indexOf(m[1]) + 1; an = +m[2]; yTitre = groupes[i].y; break; }
   }
-  if (!mois) throw new Error("Mois introuvable : le titre « RCP <MOIS> <ANNÉE> » n'a pas été reconnu dans ce PDF.");
-  const svc = M.find((w) => w.u === "SERVICE");
+  if (!mois) throw new Error("Mois introuvable : le titre « RCP <MOIS> <ANNÉE> » n'a pas été reconnu.");
+  const svc = M.find((w) => w.u === "SERVICE") || M.find((w) => /^.?ERV.?CE?$|^SERV.?.?E$/.test(w.u.replace(/5/g, "S").replace(/[0Q]/g, "O")) && w.u.length >= 6 && w.u.length <= 8)
+    || repereSansService(M, yTitre);
   if (!svc) throw new Error("Tableau introuvable : la case « SERVICE » n'a pas été reconnue.");
   const date = M.find((w) => w.u === "DATE" && w.x < svc.x + 60);
   // colonne des dates : mots à gauche dont le texte commence comme une date

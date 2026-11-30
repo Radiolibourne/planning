@@ -28,7 +28,7 @@ while not po.cell(r - 1, 1).value: r -= 1
 for c, v in enumerate(["IRMB", "IRM Blaye", "Blaye", "IRM", 1, 1, 1, 1, "lue à distance"], 1): po.cell(r, c, v)
 for k in ("Lun M", "Lun AM", "Mer M", "Mer AM", "Ven M", "Ven AM"): po.cell(r, hp.index(k) + 1, "X")
 po.cell(r, hp.index("Télétravail possible") + 1, "Toujours")
-po.cell(r, hp.index("Matin + après-midi") + 1, "Journée entière")
+po.cell(r, hp.index("Matin + après-midi") + 1, "Journée entière obligatoire")
 me = wb["Médecins"]
 hm = [me.cell(4, c).value for c in range(1, me.max_column + 1)]
 col = me.max_column + 1
@@ -39,6 +39,7 @@ for rr in range(5, me.max_row + 1):
         me.cell(rr, col, "Oui")
         for k in (() if ini == "IB" else ("SCAN",)) + ("ARTH", "IRM1", "IRM2", "ECH1", "ECH2", "MAM", "SF-RE", "BL-MAM", "BL-RE"): me.cell(rr, hm.index(k) + 1).value = None   # libres hors interventionnel
         me.cell(rr, hm.index("SI") + 1, "Préféré"); me.cell(rr, hm.index("SCI") + 1, "Préféré")
+        if ini == "IA": me.cell(rr, 7, "Lun M")   # indisponible le lundi matin : jamais l'IRM de Blaye le lundi (pas de demi-journée)
         me.cell(rr, hm.index("Télétravail") + 1, "Oui ; IRMB ; si couvert" if ini == "IA" else "Jeu AM ; SCAN ; IRMB si couvert")
 buf = io.BytesIO(); wb.save(buf); b64 = base64.b64encode(buf.getvalue()).decode()
 
@@ -58,10 +59,8 @@ async (b64) => {
   pr.days.forEach((d, di) => {
     const [s1, s2] = pr.slotsOfDay[di];
     const m = at(s1, "IRMB-TT").concat(at(s1, "IRMB")), a = at(s2, "IRMB-TT").concat(at(s2, "IRMB"));
-    for (const ini of m.concat(a)) if (!(m.includes(ini) && a.includes(ini))) {
-      const k = pr.docs.indexOf(ini), autre = m.includes(ini) ? s2 : s1;
-      if (pr.status[k][autre] === "") moities.push([ini, fmtDay(d, false)]);
-    }
+    if (pr.open[s1][pr.pIdx["IRMB"]] && pr.open[s2][pr.pIdx["IRMB"]])
+      for (const ini of m.concat(a)) if (!(m.includes(ini) && a.includes(ini))) moities.push([ini, fmtDay(d, false)]);
   });
   // jeudis après-midi d'IB : télétravail au scanner chaque fois qu'il est disponible
   const ib = pr.docs.indexOf("IB"), jeudis = [];
@@ -80,7 +79,9 @@ async (b64) => {
   });
   const fiche = (x) => ({ tt: x.tt instanceof Set ? [...x.tt] : x.tt, postes: x.ttPostes ? [...x.ttPostes] : null, app: x.ttApp ? [...x.ttApp] : null,
                           libre: x.ttLibre, scanTT: !!x.comp["SCAN-TT"], irmbTT: !!x.comp["IRMB-TT"] });
-  return { ia: fiche(P.docs.IA), ib: fiche(P.docs.IB), moities, jeudis,
+  const lundisIA = (ttDe.IA || []).filter((c) => c.includes("Lun"));
+  return { ia: fiche(P.docs.IA), ib: fiche(P.docs.IB), moities, jeudis, lundisIA, mode: P.postes.IRMB.journee,
+           alerteDemi: items.filter((i) => i[1].includes("journée entière obligatoire")).map((i) => i[1]),
            possibleIB: pr.ttPossible[ib].some(Boolean),
            da: { libre: P.docs.DA.ttLibre, postes: P.docs.DA.ttPostes },
            ttIA: ttDe.IA || [], ttIB: ttDe.IB || [], autres: Object.keys(ttDe).filter((x) => x !== "IA" && x !== "IB").length,
@@ -105,7 +106,8 @@ with sync_playwright() as p:
     B.ok(r["jeudis"] and all(r["jeudis"]), f"IB garde son jeudi après-midi fixe chaque semaine (télétravail habituel imposé) ({r['jeudis']})")
     irmb = [c for c in r["ttIA"] + r["ttIB"] if c.startswith("IRMB-TT")]
     B.ok(len(irmb) >= 2, f"l'IRM de Blaye leur est confiée quand ils sont libres ({len(irmb)} demi-journées)")
-    B.ok(not r["moities"], f"IRM de Blaye en journée entière (pas de demi-journée) ({r['moities'][:4]})")
+    B.ok(r["mode"] == "entiere" and not r["moities"] and not r["alerteDemi"], f"IRM de Blaye en journée entière obligatoire : jamais en demi-journée ({r['moities'][:4]} {r['alerteDemi'][:2]})")
+    B.ok(not r["lundisIA"], f"IA, indisponible le lundi matin, ne prend pas l'IRM de Blaye le lundi après-midi seul ({r['lundisIA']})")
     B.ok(not r["manque"] and not r["alerte"], f"jamais au détriment de la salle ni du scanner interventionnel, même avec l'IRM de Blaye en priorité 1 ({r['manque'][:4]} {r['alerte'][:2]})")
     B.ok(r["autres"] >= 3, f"les autres médecins gardent leur télétravail habituel ({r['autres']} médecins)")
     B.ok(not errs, "aucune erreur JavaScript" + (f" : {errs[:3]}" if errs else ""))

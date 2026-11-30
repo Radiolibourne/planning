@@ -77,7 +77,7 @@ lines = [
     ("• Vacations spécialisées : coro, pédiatrie… tenues par un médecin habilité (obligatoires ou « au moins N par semaine »).", N_FONT),
     ("• Préférences : un médecin plutôt sur un poste ou un site certains jours, ou une demi-journée libre par semaine.", N_FONT),
     ("• Notes : réunions et staffs affichés sur le planning (« 1er mardi », « 3e jeudi »…). Astreintes : recopiées depuis l'outil d'astreinte.", N_FONT),
-    ("• Postes : X = ouvert chaque semaine, A ou B = une semaine sur deux ; « Matin + après-midi » : Interdit, Éviter ou Journée entière ; Télétravail « Toujours » = poste lu à distance uniquement.", N_FONT),
+    ("• Postes : X = ouvert chaque semaine, A ou B = une semaine sur deux ; « Matin + après-midi » : Interdit, Éviter, Journée entière (si possible) ou Journée entière obligatoire ; Télétravail « Toujours » = poste lu à distance uniquement.", N_FONT),
     ("• Fériés : jours non planifiés.", N_FONT),
     ("", N_FONT),
     ("Ajouter un médecin", Font(name=F, bold=True, size=11, color="1F3864")),
@@ -195,7 +195,7 @@ dvx.add("J5:S60")
 dvt = DataValidation(type="list", formula1='"Oui,Non,Toujours"', allow_blank=True)
 ws.add_data_validation(dvt)
 dvt.add("T5:T60")
-dvm = DataValidation(type="list", formula1='"Interdit,Éviter,Journée entière"', allow_blank=True)
+dvm = DataValidation(type="list", formula1='"Interdit,Éviter,Journée entière,Journée entière obligatoire"', allow_blank=True)
 ws.add_data_validation(dvm)
 dvm.add("U5:U60")
 dvp = DataValidation(type="whole", operator="between", formula1="1", formula2="9")
