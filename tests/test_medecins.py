@@ -33,17 +33,20 @@ with sync_playwright() as p:
     pg.click('#mComp .comp-row[data-code="SCAN"] button[data-v="pr"]')
     pg.click('#mComp .comp-row[data-code="IRM2"] button[data-v="oui"]')
     pg.select_option("#mTT", "dj"); pg.click('#mTTj button[data-k="1AM"]')
-    B.ok(pg.is_visible("#mTTopt") and pg.locator("#mTTp button").count() == 2, "télétravail : choix des postes faisables à distance et option « en appoint »")
-    pg.click('#mTTp button[data-k="IRM2"]'); pg.check("#mTTlibre")
+    B.ok(pg.is_visible("#mTTopt") and pg.locator("#mTTp button").count() == 2 and pg.is_visible("#mTTappBox") and pg.locator("#mTTapp button").count() == 2,
+         "télétravail : choix des postes faisables à distance, habituel et en appoint")
+    pg.click('#mTTp button[data-k="SCAN"]'); pg.click('#mTTapp button[data-k="IRM2"]')
     pg.click("#mSave")
     pg.wait_for_function("document.querySelector('#paramInfo').innerText.includes('12 médecins')", timeout=10000)
     B.ok(pg.is_hidden("#medOverlay") and "ZZ enregistré" in pg.inner_text("#medMsg"), "ajout : fiche enregistrée")
     d = pg.evaluate("""async () => { const P = readParams(await readXlsx(b64ToBytes(S.params.xlsx).buffer)); const z = P.docs.ZZ;
-        return { comp: z.comp, quot: z.quotite, offA: [...z.offA], offB: [...z.offB], ind: [...z.indispo], tt: z.tt instanceof Set ? [...z.tt] : z.tt, nom: z.nom, ttPostes: [...(z.ttPostes || [])], ttLibre: z.ttLibre }; }""")
+        return { comp: z.comp, quot: z.quotite, offA: [...z.offA], offB: [...z.offB], ind: [...z.indispo], tt: z.tt instanceof Set ? [...z.tt] : z.tt, nom: z.nom, ttPostes: [...(z.ttPostes || [])], ttApp: [...(z.ttApp || [])], ttLibre: z.ttLibre,
+                 cellule: P.docs.ZZ && true }; }""")
     B.ok(d["comp"].get("SCAN") == 2 and d["comp"].get("IRM2") == 1 and "MAM" not in d["comp"], "ajout : compétences (Préféré, Oui) lues par le générateur")
     B.ok(d["quot"] == 0.8 and d["offA"] == [2] and d["offB"] == [4] and d["ind"] == ["3M"] and d["tt"] == ["1AM"] and d["nom"] == "Dr Nouveau",
          "ajout : quotité, jours off A/B, indisponibilité fixe et télétravail lus par le générateur")
-    B.ok(d["ttPostes"] == ["IRM2"] and d["ttLibre"] is True, f"ajout : télétravail limité à l'IRM 2, en appoint ({d['ttPostes']}, {d['ttLibre']})")
+    B.ok(d["ttPostes"] == ["SCAN"] and d["ttApp"] == ["IRM2"] and d["ttLibre"] is True,
+         f"ajout : télétravail habituel au scanner le mardi après-midi, IRM 2 en appoint ({d['ttPostes']}, {d['ttApp']})")
     # --- doublon refusé
     pg.click("#medAdd"); pg.fill("#mIni", "DA"); pg.click('#mComp .comp-row[data-code="SCAN"] button[data-v="oui"]'); pg.click("#mSave")
     B.ok("existent déjà" in pg.inner_text("#mMsg"), "initiales déjà utilisées : refusé")
@@ -55,6 +58,16 @@ with sync_playwright() as p:
     pg.wait_for_function("document.querySelector('#paramInfo').innerText.includes('11 médecins')", timeout=10000)
     pg.wait_for_function("[...document.querySelectorAll('#medList li')].some((li) => li.innerText.startsWith('SB') && li.innerText.includes('inactif'))", timeout=10000)
     B.ok(True, "désactivation : SB inactif, retiré du générateur")
+    # --- relecture de la fiche : télétravail habituel + appoint
+    pg.locator("#medList li", has_text="ZZ").first.locator("[data-med]").click(); pg.wait_for_selector("#medOverlay:not([hidden])")
+    rel = pg.evaluate("""() => ({ mode: $("mTT").value, j: medSel($("mTTj")), p: medSel($("mTTp")), app: medSel($("mTTapp")) })""")
+    B.ok(rel == {"mode": "dj", "j": ["1AM"], "p": ["SCAN"], "app": ["IRM2"]}, f"fiche rouverte : télétravail relu tel qu'enregistré ({rel})")
+    # ancienne écriture « Oui ; IRM2 ; si couvert » : relue comme appoint seul sur l'IRM 2
+    rel = pg.evaluate("""() => { const k = medTTCol(), i = MED.rows.findIndex((r) => String(r[0]).toUpperCase() === "ZZ");
+        MED.rows[i][k] = "Oui ; IRM2 ; si couvert"; medOuvrir(i);
+        return { mode: $("mTT").value, p: medSel($("mTTp")), app: medSel($("mTTapp")) }; }""")
+    B.ok(rel == {"mode": "Non", "p": [], "app": ["IRM2"]}, f"ancienne écriture « Oui ; IRM2 ; si couvert » relue comme appoint seul ({rel})")
+    pg.click("#mCancel")
     # --- suppression
     pg.locator("#medList li", has_text="ZZ").first.locator("[data-med]").click(); pg.wait_for_selector("#medOverlay:not([hidden])")
     pg.click("#mDel")

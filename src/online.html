@@ -1600,12 +1600,15 @@ ul.demacc .b { font-size: 14px; }
       <p class="small muted" style="margin:0 0 6px">Oui = peut tenir le poste · Préféré = affecté en priorité.</p>
       <div id="mComp"></div>
       <h3>Télétravail</h3>
-      <select id="mTT"><option value="Non">Non</option><option value="Oui">Oui : 1 jour par semaine, au choix du planning</option><option value="dj">Seulement certaines demi-journées</option></select>
+      <select id="mTT"><option value="Non">Non (pas de télétravail habituel)</option><option value="Oui">Oui : 1 jour par semaine, au choix du planning</option><option value="dj">Seulement certaines demi-journées</option></select>
       <div class="chips pick" id="mTTj" style="margin-top:8px" hidden></div>
       <div id="mTTopt" hidden style="margin-top:8px">
-        <div class="small muted" style="margin-bottom:4px">Postes en télétravail (aucun coché = tous ceux faisables à distance)</div>
+        <div class="small muted" style="margin-bottom:4px">Postes du télétravail habituel (aucun coché = tous ceux faisables à distance)</div>
         <div class="chips pick" id="mTTp"></div>
-        <label class="chk" style="margin-top:8px"><input type="checkbox" id="mTTlibre"> Seulement en appoint : quand ses postes « Préféré » sont tenus comme prévu (pas de jour de télétravail visé chaque semaine)</label>
+      </div>
+      <div id="mTTappBox" hidden style="margin-top:10px">
+        <div class="small muted" style="margin-bottom:4px">En plus, en appoint : n'importe quel jour, seulement quand ses postes « Préféré » sont tenus comme prévu (ni jour visé, ni maximum)</div>
+        <div class="chips pick" id="mTTapp"></div>
       </div>
       <label class="f" style="margin-top:12px">Surspécialités (facultatif)<input type="text" id="mSpec" maxlength="120"></label>
       <div class="msg" id="mMsg" role="status"></div>
@@ -3778,7 +3781,7 @@ function renderAdmin() {
   else if (S.P) {
     const P = S.P;
     $("paramInfo").innerHTML = `<b>${esc(p.nom)}</b> · mis à jour le ${new Date(p.majLe).toLocaleString("fr-FR", { dateStyle: "short", timeStyle: "short" })}${p.par ? ` par ${esc(p.par)}` : ""}
-      <div class="chips" style="margin-top:6px"><span class="chip">${Object.keys(P.docs).length} médecins</span><span class="chip">${Object.values(P.postes).filter((x) => !x.tt).length} postes</span><span class="chip">${P.siteList.filter((x) => x !== TT_SITE).length} sites</span>${P.tt ? `<span class="chip">télétravail : ${Object.values(P.docs).filter((x) => x.tt).length} médecins</span>` : ""}<span class="chip">${P.abs.length} absences dans le classeur</span></div>`;
+      <div class="chips" style="margin-top:6px"><span class="chip">${Object.keys(P.docs).length} médecins</span><span class="chip">${Object.values(P.postes).filter((x) => !x.tt).length} postes</span><span class="chip">${P.siteList.filter((x) => x !== TT_SITE).length} sites</span>${P.tt ? `<span class="chip">télétravail : ${Object.values(P.docs).filter((x) => x.tt || x.ttApp).length} médecins</span>` : ""}<span class="chip">${P.abs.length} absences dans le classeur</span></div>`;
     if (!$("gStart").value) { $("gStart").value = toInput(P.start); $("gEnd").value = toInput(P.end); }
   }
   $("gBtn").disabled = !S.P;
@@ -4395,15 +4398,20 @@ function medOuvrir(i) {
       <div class="seg" role="group">${[["non", "—"], ["oui", "Oui"], ["pr", "Préféré"]].map(([x, l]) => `<button type="button" data-v="${x}" aria-pressed="${x === cur}">${l}</button>`).join("")}</div></div>`;
   }).join("");
   const tk = medTTCol(), tv = tk >= 0 && i >= 0 ? norm(r[tk]) : "";
-  $("mTT").value = low(tv).startsWith("o") ? "Oui" : !tv || low(tv).startsWith("n") ? "Non" : "dj";
-  medChips($("mTTj"), DEMIS, demiLabel, $("mTT").value === "dj" ? medDemi(tv) : []);
-  $("mTTj").hidden = $("mTT").value !== "dj";
-  // postes autorisés en télétravail et « si couvert » (même case du classeur : « Oui ; IRMB ; si couvert »)
-  const ttToks = tv.split(/[;,]/).map((t) => t.trim()).filter(Boolean);
+  // même case du classeur : « Jeu AM ; SCAN ; IRMB si couvert » (habituel, postes habituels, appoint)
+  // ancienne écriture « Oui ; IRMB ; si couvert » : tout en appoint sur les postes cités
   const ttDistance = Object.values(S.P.postes).filter((p) => p.remote && !p.tt).map((p) => p.code);
-  medChips($("mTTp"), ttDistance, (c) => esc(libelleCourt(S.P.postes[c].label)), ttToks.map((t) => t.toUpperCase()).filter((t) => ttDistance.includes(t)));
-  $("mTTlibre").checked = ttToks.some((t) => /^(si |facultati)/.test(low(t)));
+  let ttToks = tv.split(/[;,]/).map((t) => t.trim()).filter(Boolean), ttApp = [];
+  ttToks = ttToks.filter((t) => { const m = t.match(/^(\S+)\s+(si |facultati)/i); if (m && ttDistance.includes(m[1].toUpperCase())) { ttApp.push(m[1].toUpperCase()); return false; } return true; });
+  if (ttToks.some((t) => /^(si |facultati)/.test(low(t)))) { ttApp.push(...ttToks.map((t) => t.toUpperCase()).filter((t) => ttDistance.includes(t))); ttToks = []; }
+  const ttCodes = ttToks.map((t) => t.toUpperCase()).filter((t) => ttDistance.includes(t)), ttHab = ttToks.filter((t) => !ttDistance.includes(t.toUpperCase())).join("; ");
+  $("mTT").value = low(ttHab).startsWith("o") || (!ttHab && ttCodes.length) ? "Oui" : !ttHab || low(ttHab).startsWith("n") ? "Non" : "dj";
+  medChips($("mTTj"), DEMIS, demiLabel, $("mTT").value === "dj" ? medDemi(ttHab) : []);
+  $("mTTj").hidden = $("mTT").value !== "dj";
+  medChips($("mTTp"), ttDistance, (c) => esc(libelleCourt(S.P.postes[c].label)), ttCodes);
+  medChips($("mTTapp"), ttDistance, (c) => esc(libelleCourt(S.P.postes[c].label)), ttApp);
   $("mTTopt").hidden = $("mTT").value === "Non" || !ttDistance.length;
+  $("mTTappBox").hidden = !ttDistance.length;
   $("mSpec").value = norm(r[MC.spec]);
   $("mDel").hidden = i < 0;
   setMsg($("mMsg"), "");
@@ -4459,8 +4467,8 @@ $("medForm").addEventListener("submit", async (e) => {
   for (const c of medPostes()) if (!hdr.some((h, i) => i > MC.actif && String(h).trim().toUpperCase() === c)) hdr.push(c);
   if (!hdr.some((h) => low(h).startsWith("teletravail"))) hdr.push("Télétravail");
   for (const [c, v] of Object.entries(comp)) r[hdr.findIndex((h, i) => i > MC.actif && String(h).trim().toUpperCase() === c)] = v;
-  const ttParts = ttMode === "Non" ? ["Non"] : [ttMode === "dj" ? ttj.map(demiLabel).join("; ") : "Oui", ...medSel($("mTTp")), ...($("mTTlibre").checked ? ["si couvert"] : [])];
-  r[hdr.findIndex((h) => low(h).startsWith("teletravail"))] = ttParts.join("; ");
+  const ttParts = [...(ttMode === "Non" ? [] : [ttMode === "dj" ? ttj.map(demiLabel).join("; ") : "Oui", ...medSel($("mTTp"))]), ...medSel($("mTTapp")).map((c) => c + " si couvert")];
+  r[hdr.findIndex((h) => low(h).startsWith("teletravail"))] = ttParts.length ? ttParts.join("; ") : "Non";
   const rows = MED.rows.slice();
   if (MED.edit >= 0) rows[MED.edit] = r; else rows.push(r);
   $("mSave").disabled = true;

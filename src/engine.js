@@ -150,19 +150,29 @@ function readParams(S) {
       }
     }
     // Télétravail : vide / Non = jamais ; Oui = n'importe quel jour ; « Jeu AM » = seulement ces demi-journées.
-    // Facultatif, dans la même case : des codes de postes (« IRMB ») = télétravail seulement sur ces postes ;
-    // « si couvert » = télétravail seulement en appoint, quand ses postes « Préféré » sont tenus (pas de jour de télétravail visé).
-    let tt = null, ttPostes = null, ttLibre = false;
+    // Facultatif, dans la même case : des codes de postes (« SCAN ») = télétravail habituel seulement sur ces postes ;
+    // « IRMB si couvert » = télétravail en appoint sur ce poste, n'importe quel jour, seulement quand ses postes « Préféré »
+    // sont tenus (ni jour visé, ni maximum). Ex. « Jeu AM ; SCAN ; IRMB si couvert ».
+    // Ancienne écriture « Oui ; IRMB ; si couvert » (mot seul) : tout son télétravail est en appoint sur les postes cités.
+    let tt = null, ttPostes = null, ttApp = null;
     if (ttHdr > 0) {
-      const raw = norm(ws.get(r, ttHdr)), v = low(raw);
-      const toks = raw.split(/[;,]/).map((t) => t.trim()).filter(Boolean);
-      const codes = toks.map((t) => t.toUpperCase()).filter((t) => P.postes[t]);
-      ttLibre = toks.some((t) => /^(si |facultati)/.test(low(t)));
-      if (v.startsWith("o")) tt = "all";
-      else if (v && !v.startsWith("n")) { const hs = halfSet(raw); if (hs.size) tt = hs; else if (codes.length || ttLibre) tt = "all"; }
+      const toks = norm(ws.get(r, ttHdr)).split(/[;,]/).map((t) => t.trim()).filter(Boolean);
+      let oui = false, ancien = false;
+      const hs = new Set(), codes = [], app = [];
+      for (const t of toks) {
+        const lt = low(t), m = t.match(/^(\S+)\s+(si |facultati)/i);
+        if (m && P.postes[m[1].toUpperCase()]) app.push(m[1].toUpperCase());
+        else if (/^(si |facultati)/.test(lt)) ancien = true;
+        else if (P.postes[t.toUpperCase()]) codes.push(t.toUpperCase());
+        else if (lt.startsWith("o")) oui = true;
+        else for (const h of halfSet(t)) hs.add(h);
+      }
+      if (ancien) { app.push(...codes); codes.length = 0; oui = false; hs.clear(); }
+      tt = oui ? "all" : hs.size ? hs : codes.length ? "all" : null;
       if (tt && codes.length) ttPostes = new Set(codes);
-      if (!tt) ttLibre = false;
+      ttApp = app.length ? new Set(app) : ancien ? "*" : null;
     }
+    const ttLibre = !!ttApp;
     const comp = {};
     for (let c = 1; c < hdr.length; c++) {
       if (!P.postes[hdr[c]]) continue;
@@ -174,7 +184,7 @@ function readParams(S) {
     P.docs[ini] = {
       ini, nom: norm(ws.get(r, 2)), statut: norm(ws.get(r, 3)),
       quotite: typeof q === "number" ? q : (parseFloat(norm(q).replace("%", "").replace(",", ".")) / (norm(q).includes("%") ? 100 : 1) || 1),
-      offA: days(ws.get(r, 5)), offB: days(ws.get(r, 6)), indispo, spec: norm(ws.get(r, 8)), comp, tt, ttPostes, ttLibre,
+      offA: days(ws.get(r, 5)), offB: days(ws.get(r, 6)), indispo, spec: norm(ws.get(r, 8)), comp, tt, ttPostes, ttApp, ttLibre,
     };
   }
   if (!Object.keys(P.docs).length) throw new Error("Aucun médecin actif dans l'onglet Médecins.");
@@ -268,14 +278,15 @@ function readParams(S) {
   }
   // télétravail : postes jumeaux sur le site virtuel « Télétravail »
   const ttBase = posteCodes.filter((c) => P.postes[c].remote);
-  P.tt = ttBase.length > 0 && Object.values(P.docs).some((d) => d.tt);
+  P.tt = ttBase.length > 0 && Object.values(P.docs).some((d) => d.tt || d.ttApp);
   if (P.tt) {
     P.sites[TT_SITE] = { adresse: "", M: P.sites[P.mainSite].M, AM: P.sites[P.mainSite].AM };
     P.siteList.push(TT_SITE);
     for (const c of ttBase) {
       const x = P.postes[c], code = c + TT_SUFFIX;
       P.postes[code] = { ...x, code, site: TT_SITE, remote: false, remoteOnly: false, base: c, tt: true };
-      for (const doc of Object.values(P.docs)) if (doc.tt && doc.comp[c] && (!doc.ttPostes || doc.ttPostes.has(c))) doc.comp[code] = doc.comp[c];
+      for (const doc of Object.values(P.docs))
+        if (doc.comp[c] && ((doc.tt && (!doc.ttPostes || doc.ttPostes.has(c))) || (doc.ttApp && (doc.ttApp === "*" || doc.ttApp.has(c))))) doc.comp[code] = doc.comp[c];
     }
   }
   const allCodes = Object.keys(P.postes);
@@ -349,18 +360,42 @@ function buildProblem(P) {
   // poste « toujours en télétravail » : seul son jumeau est proposé (la couverture reste comptée sur le poste)
   const ttOnly = po.map((x) => !!(P.tt && x.remoteOnly && !x.tt));
   const elig = docs.map((ini) => postes.map((p) => P.docs[ini].comp[p] || 0));
-  // choix possibles pour (médecin, créneau)
+  // choix possibles pour (médecin, créneau) ; ttAppSeul[d][s] = jumeaux télétravail permis seulement « en appoint »
+  const ttAppSeul = docs.map(() => slots.map(() => null));
   const choices = docs.map((_, d) => slots.map((_, s) => {
     if (status[d][s] !== "") return [];
     const c = [];
-    const tt = P.docs[docs[d]].tt, wh = weekday(slots[s].d) + slots[s].h;
+    const doc = P.docs[docs[d]], tt = doc.tt, wh = weekday(slots[s].d) + slots[s].h;
     for (let p = 0; p < NP; p++) {
       if (!open[s][p] || !elig[d][p] || ttOnly[p]) continue;
-      if (pTT[p] && !(tt === "all" || (tt && tt.has(wh)))) continue;
+      if (pTT[p]) {
+        const b = po[p].base;
+        const habituel = (tt === "all" || (tt && tt.has(wh))) && (!doc.ttPostes || doc.ttPostes.has(b));
+        const appoint = doc.ttApp && (doc.ttApp === "*" || doc.ttApp.has(b));
+        if (!habituel && !appoint) continue;
+        if (!habituel) (ttAppSeul[d][s] = ttAppSeul[d][s] || new Set()).add(p);
+      }
       c.push(p);
     }
     return c;
   }));
+  const ttHab = (d, s, p) => pTT[p] && !(ttAppSeul[d][s] && ttAppSeul[d][s].has(p));
+  // télétravail fixe : demi-journées « Jeu AM » toutes le même jour de la semaine = imposé ce jour-là dès qu'il est possible ;
+  // l'autre demi-journée de ce jour reste en télétravail ou libre (pas de présence sur site) ; sa place est réservée
+  // dans le maximum de médecins en télétravail par jour (ttFixeJour, hardOK)
+  const ttFixeJour = days.map(() => []);
+  docs.forEach((ini, d) => {
+    const tt = P.docs[ini].tt;
+    if (!(tt instanceof Set) || !tt.size || new Set([...tt].map((h) => h[0])).size !== 1) return;
+    const j = +[...tt][0][0];
+    days.forEach((dd, di) => {
+      if (weekday(dd) !== j) return;
+      const fixes = slotsOfDay[di].filter((s) => tt.has(j + slots[s].h));
+      if (!fixes.some((s) => choices[d][s].some((p) => ttHab(d, s, p)))) return;
+      for (const s of slotsOfDay[di]) choices[d][s] = choices[d][s].filter((p) => (fixes.includes(s) ? ttHab(d, s, p) : pTT[p]));
+      ttFixeJour[di].push(d);
+    });
+  });
   const availHalf = docs.map((_, d) => status[d].filter((x) => x === "").length);
   const refAvail = Math.max(1, ...availHalf);
   const balScale = availHalf.map((a) => refAvail / Math.max(a, 1));
@@ -371,8 +406,8 @@ function buildProblem(P) {
   const availDays = docs.map((_, d) => weeks.map((_, w) => daysOfWeek[w].filter((di) =>
     slotsOfDay[di].some((s) => status[d][s] === "")).length));
   // télétravail possible cette semaine ?
-  const ttPossible = docs.map((_, d) => weeks.map((_, w) => !P.docs[docs[d]].ttLibre && daysOfWeek[w].some((di) =>
-    slotsOfDay[di].some((s) => choices[d][s].some((p) => pTT[p])))));
+  const ttPossible = docs.map((_, d) => weeks.map((_, w) => daysOfWeek[w].some((di) =>
+    slotsOfDay[di].some((s) => choices[d][s].some((p) => ttHab(d, s, p))))));
   // télétravail « si couvert » : postes « Préféré » (sur site) à tenir les jours où le médecin télétravaille
   const ttLibre = [], ttLibreOfPost = po.map(() => []);
   docs.forEach((ini, d) => {
@@ -467,7 +502,7 @@ function buildProblem(P) {
   return {
     P, days, weeks, weekType, slots, docs, postes, po, D, S, NP, pIdx, groups, pGroup, pSite, pRemote, pTT, pBase, ttPossible, status, open,
     elig, choices, balScale, slotsOfDay, daysOfWeek, remotePossible, availDays, sci, sciSlots, refIdx, refPossible,
-    sciAnyPossible, fixed, warnings, infos, pMode, hasMode, vacs, slotVac, prefs, prefOfDoc, notes, ttLibre, ttLibreOfPost,
+    sciAnyPossible, fixed, warnings, infos, pMode, hasMode, vacs, slotVac, prefs, prefOfDoc, notes, ttLibre, ttLibreOfPost, ttAppSeul, ttHab, ttFixeJour,
   };
 }
 
@@ -505,10 +540,10 @@ class State {
     this.libV.clear();
     pr.ttLibre.forEach((g, d) => { if (g) for (let di = 0; di < pr.days.length; di++) this.libV.set(d * 4096 + di, this.libreCost(d, di)); });
   }
-  // télétravail « si couvert » : un jour de télétravail alors qu'un de ses postes « Préféré » n'est pas tenu comme prévu
+  // télétravail « si couvert » : un jour de télétravail en appoint alors qu'un de ses postes « Préféré » n'est pas tenu comme prévu
   libreCost(d, di) {
     const pr = this.pr, g = pr.ttLibre[d];
-    if (!g || !g.length || !this.isTTDay(d, di)) return 0;
+    if (!g || !g.length || !this.isTTDay(d, di) || this.isHabTTDay(d, di)) return 0;
     let manque = 0;
     for (const s of pr.slotsOfDay[di]) for (const p of g) if (pr.open[s][p]) manque += Math.max(0, pr.po[p].need - this.cnt[s][p]);
     return W.ttLibre * manque;
@@ -571,7 +606,7 @@ class State {
     for (const di of pr.daysOfWeek[w]) {
       const [s1, s2] = pr.slotsOfDay[di];
       const p1 = this.a[d][s1], p2 = this.a[d][s2];
-      const t1 = p1 >= 0 && pr.pTT[p1], t2 = p2 >= 0 && pr.pTT[p2];
+      const t1 = p1 >= 0 && pr.ttHab(d, s1, p1), t2 = p2 >= 0 && pr.ttHab(d, s2, p2);   // télétravail habituel (pas l'appoint)
       if (t1 || t2) {
         n++;
         if ((t1 && p2 < 0 && pr.choices[d][s2].length) || (t2 && p1 < 0 && pr.choices[d][s1].length)) half++;
@@ -595,6 +630,12 @@ class State {
     const pr = this.pr, [s1, s2] = pr.slotsOfDay[di];
     const p1 = this.a[d][s1], p2 = this.a[d][s2];
     return (p1 >= 0 && pr.pTT[p1]) || (p2 >= 0 && pr.pTT[p2]);
+  }
+  // jour de télétravail habituel (l'appoint « si couvert » n'en est pas un)
+  isHabTTDay(d, di) {
+    const pr = this.pr, [s1, s2] = pr.slotsOfDay[di];
+    const p1 = this.a[d][s1], p2 = this.a[d][s2];
+    return (p1 >= 0 && pr.ttHab(d, s1, p1)) || (p2 >= 0 && pr.ttHab(d, s2, p2));
   }
   sciCount(w, d = -1) {
     const pr = this.pr;
@@ -632,7 +673,7 @@ class State {
     const pr = this.pr, old = this.a[d][s];
     if (old === p) return;
     // le télétravail « en appoint » (si couvert) ne compte pas dans le maximum de médecins en télétravail par jour
-    const di = pr.slots[s].di, compte = pr.P.tt && !pr.ttLibre[d], avant = compte && this.isTTDay(d, di);
+    const di = pr.slots[s].di, compte = pr.P.tt, avant = compte && this.isHabTTDay(d, di);
     // comptes et occupants rangés sous le poste d'origine (le jumeau télétravail occupe la même place)
     if (old >= 0) {
       const b = pr.pBase[old];
@@ -645,7 +686,7 @@ class State {
       this.gc[d][pr.pGroup[p]]++; if (pr.elig[d][p] === 2) this.pref -= W.pref;
     }
     this.a[d][s] = p;
-    if (compte) { const apres = this.isTTDay(d, di); if (apres !== avant) this.ttDayN[di] += apres ? 1 : -1; }
+    if (compte) { const apres = this.isHabTTDay(d, di); if (apres !== avant) this.ttDayN[di] += apres ? 1 : -1; }
   }
   snapshot() { return this.a.map((r) => Int16Array.from(r)); }
 }
@@ -661,7 +702,16 @@ function hardOK(st, d, s) {
   if (P.tt) {
     // un jour de télétravail ne se mélange pas avec une présence sur site
     if (p1 >= 0 && p2 >= 0 && pr.pTT[p1] !== pr.pTT[p2]) return false;
-    if (P.ttMaxDay > 0 && st.ttDayN[slot.di] > P.ttMaxDay) return false;
+    if (P.ttMaxDay > 0) {
+      const di = slot.di, fx = pr.ttFixeJour[di];
+      if (st.ttDayN[di] > P.ttMaxDay) return false;
+      // places réservées au télétravail fixe de ce jour
+      if (fx.length && !fx.includes(d) && st.isHabTTDay(d, di)) {
+        let n = st.ttDayN[di] + fx.length;
+        for (const f of fx) if (st.isHabTTDay(f, di)) n--;
+        if (n > P.ttMaxDay) return false;
+      }
+    }
     if (st.ttDays(d, w)[0] > P.ttMax) return false;
   }
   if (st.remDays(d, w) > P.remoteMax) return false;
@@ -894,9 +944,15 @@ function checks(pr, R) {
   });
   if (P.tt) {
     const ttOf = (ini, s) => (seen.get(ini + "|" + s) || []).some((p) => pr.pTT[p]);
+    // télétravail habituel (l'appoint « si couvert » n'entre ni dans le maximum par jour, ni dans celui par semaine)
+    const habOf = (ini, s) => { const k = docs.indexOf(ini); return (seen.get(ini + "|" + s) || []).some((p) => pr.pTT[p] && (k < 0 || pr.ttHab(k, s, p))); };
     days.forEach((dd, di) => {
-      const qui = docs.concat([...unknown]).filter((ini, k) => !pr.ttLibre[k] && pr.slotsOfDay[di].some((s) => ttOf(ini, s)));
+      const qui = docs.concat([...unknown]).filter((ini) => pr.slotsOfDay[di].some((s) => habOf(ini, s)));
       if (P.ttMaxDay > 0 && qui.length > P.ttMaxDay) out.push(["Alerte", `${qui.length} médecins en télétravail le ${fmtDay(dd, false)} (${qui.join(", ")} ; maximum ${P.ttMaxDay})`]);
+    });
+    days.forEach((dd, di) => {
+      for (const d of pr.ttFixeJour[di]) if (!pr.slotsOfDay[di].some((s) => habOf(docs[d], s)))
+        out.push(["Alerte", `${docs[d]} : télétravail fixe du ${JOURS[weekday(dd)].toLowerCase()} ${fmtDay(dd, false)} non tenu`]);
     });
     docs.forEach((ini, d) => {
       days.forEach((dd, di) => {
@@ -904,14 +960,14 @@ function checks(pr, R) {
         const ps = [...(seen.get(ini + "|" + s1) || []), ...(seen.get(ini + "|" + s2) || [])];
         if (ps.some((p) => pr.pTT[p]) && ps.some((p) => !pr.pTT[p])) out.push(["Erreur", `${ini} en télétravail et sur site le même jour (${fmtDay(dd, false)})`]);
         const g = pr.ttLibre[d];
-        if (g && g.length && ps.some((p) => pr.pTT[p])) {
+        if (g && g.length && ps.some((p) => pr.pTT[p]) && !pr.slotsOfDay[di].some((s) => habOf(ini, s))) {
           const manque = g.filter((p) => pr.slotsOfDay[di].some((s) => pr.open[s][p] && pr.slotsOfDay[di] && get(s, p).length < pr.po[p].need)).map((p) => pr.po[p].code);
           if (manque.length) out.push(["Alerte", `${ini} en télétravail (« si couvert ») le ${fmtDay(dd, false)} alors que ${manque.join(", ")} n'est pas tenu comme prévu`]);
         }
       });
       weeks.forEach((w, wi) => {
         if (!pr.ttPossible[d][wi]) return;
-        const n = pr.daysOfWeek[wi].filter((di) => pr.slotsOfDay[di].some((s) => ttOf(ini, s))).length;
+        const n = pr.daysOfWeek[wi].filter((di) => pr.slotsOfDay[di].some((s) => habOf(ini, s))).length;
         if (n > P.ttMax) out.push(["Alerte", `${ini} : ${n} jours de télétravail la semaine du ${fmtDay(w, false)} (maximum ${P.ttMax})`]);
         else if (n < P.ttTarget) out.push(["Info", `${ini} : pas de télétravail la semaine du ${fmtDay(w, false)}`]);
       });
