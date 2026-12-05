@@ -2,7 +2,7 @@
 """
 Import du planning Excel « fait à la main » (un onglet par semaine, lignes = postes, colonnes = lundi matin … vendredi après-midi),
 avec des médecins fictifs : cellules fusionnées, « * » = télétravail, Blaye à deux noms, absences « (mat) », astreinte, notes,
-internes ignorés, jour férié.
+« interne » affiché « INT », autres noms longs ignorés, jour férié.
 """
 import datetime as dt, json, os
 from openpyxl import Workbook
@@ -52,7 +52,7 @@ with sync_playwright() as p:
     pg.set_input_files("#upPlanning", f)
     pg.wait_for_function("document.querySelector('#gMsg').innerText.startsWith('Planning importé')", timeout=10000)
     msg = pg.inner_text("#gMsg")
-    B.ok("fait à la main" in msg and "INTERNE" in msg and "RAYANN" in msg and "11)" not in msg.split("Ignorés")[-1], f"import accepté, internes signalés comme ignorés ({msg})")
+    B.ok("fait à la main" in msg and "INTERNE" not in msg and "RAYANN" in msg and "11)" not in msg.split("Ignorés")[-1], f"import accepté, « interne » repris, nom long inconnu signalé comme ignoré ({msg})")
     r = pg.evaluate("""([l, j, me, ve, l2, je2]) => { const d = S.draft, c = (dd, h, k) => d.cases[caseKey(dd, h, k)] || "";
       return { start: d.start, end: d.end, ferie: d.jours.includes(me + 7),
         blm: [c(l, "M", "BL-MAM"), c(l, "AM", "BL-MAM")], blr: [c(l, "M", "BL-RE"), c(l, "AM", "BL-RE")],
@@ -63,7 +63,19 @@ with sync_playwright() as p:
         [jn(11, 2), jn(11, 5), jn(11, 4), jn(11, 6), jn(11, 9), jn(11, 12)])
     B.ok(r["start"] == jn(11, 2) and r["end"] == jn(11, 13) and not r["ferie"], "période lue dans les onglets, 11 novembre (férié) exclu")
     B.ok(r["blm"] == ["SA", "SA"] and r["blr"] == ["OA", "OA"], f"Blaye : cellule fusionnée sur la journée, 1er nom en mammo, 2e en radio-écho ({r['blm']} {r['blr']})")
-    B.ok(r["scan"] == "DA" and r["tt"] == "OB", f"« * » : télétravail sur le scanner ({r['scan']} / {r['tt']})")
+    B.ok(r["scan"] == "DA / INT" and r["tt"] == "OB", f"« * » : télétravail sur le scanner ; « INTERNE » affiché « INT » ({r['scan']} / {r['tt']})")
+    # import d'un planning Excel du site : « Interne » / « interne X » → « INT »
+    rx = pg.evaluate("""() => { const sh = (cells, mr, mc) => ({ get: (r, c) => (cells[r + "," + c] ?? null), maxRow: mr, maxCol: mc });
+      const cf = sh({ "4,1": "SCAN", "4,2": "Scanner", "4,3": "Libourne", "6,1": "Médecin", "7,1": "DA" }, 7, 8);
+      const ws = sh({ "6,4": "SCAN", "7,1": 46328, "7,3": "Matin", "7,4": "DA / Interne", "8,1": 46328, "8,3": "Après-midi", "8,4": "interne Paul" }, 8, 4);
+      const d = draftFromPlanningXlsx({ "Planning par poste": ws, "Config": cf });
+      return [d.cases[caseKey(d.start, "M", "SCAN")], d.cases[caseKey(d.start, "AM", "SCAN")], d.medecins.includes("INT")]; }""")
+    r1 = pg.evaluate("""() => { const cells = { "1,1": "SEMAINE DU 1er FEVRIER 2027 AU 5 FEVRIER 2027", "10,1": "SCANNER", "10,2": "DA/ INTERNE" };
+      const ws = { get: (r, c) => (cells[r + "," + c] ?? null), maxRow: 10, maxCol: 11 };
+      const d = draftFromManuel({ "DU 1er FEVRIER AU 5 FEVRIER": ws }, S.P);
+      return [d.start, d.cases[caseKey(d.start, "M", "SCAN")]]; }""")
+    B.ok(r1 == [(dt.date(2027, 2, 1) - dt.date(1970, 1, 1)).days, "DA / INT"], f"onglet « DU 1er FEVRIER » reconnu ({r1})")
+    B.ok(rx == ["DA / INT", "INT", True], f"import d'un planning Excel du site : « Interne » → « INT » ({rx})")
     B.ok(r["mer"] == ["DB / OC", ""], f"cellule fusionnée sur deux lignes : lue une seule fois ({r['mer']})")
     B.ok(r["arth"] == "OA" and r["si"] == "", "salle du jeudi matin : arthrographies")
     B.ok(r["irm"] == ["SD", ""], "interne ignoré (RAYANN)")
@@ -83,7 +95,7 @@ with sync_playwright() as p:
     B.ok(src.count() == 1 and dst.count() == 1, "ordinateur : initiales glissables dans la grille")
     src.drag_to(dst)
     g = pg.evaluate("(d) => [S.draft.cases[caseKey(d, 'M', 'SCAN')], S.draft.cases[caseKey(d, 'M', 'IRM1')], S.annuler.length]", jn(11, 2))
-    B.ok(g[0] == "SD" and g[1] == "DA" and g[2] == 1, f"glisser un médecin sur un autre : échange ({g})")
+    B.ok(g[0] == "SD / INT" and g[1] == "DA" and g[2] == 1, f"glisser un médecin sur un autre : échange ({g})")
     pg.click("#publishBtn"); pg.click("#pubOk"); pg.wait_for_function("S.published && S.published.publication && S.published.publication.modifs.DA", timeout=10000)
     pm = pg.evaluate("[S.published.publication, Object.keys(S.published.modifs || {}).sort()]")
     B.ok(sorted(pm[0]["modifs"]) == ["DA", "SD"] and pm[0]["nouveauxJours"] == 0 and pm[1] == ["DA", "SD"], f"republication : changements par médecin enregistrés ({pm[0]['modifs']})")

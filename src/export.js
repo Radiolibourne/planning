@@ -549,7 +549,7 @@ function draftFromPlanningXlsx(S, P) {
     for (const [c, code] of Object.entries(codes)) {
       const v = norm(ws.get(rr, +c));
       if (!v || v === "—") continue;                     // poste non ouvert
-      const toks = /^FERM/i.test(v) ? [] : v.split("/").map((x) => x.trim().toUpperCase()).filter(Boolean);
+      const toks = /^FERM/i.test(v) ? [] : v.split("/").map((x) => x.trim().toUpperCase().replace(/^INTERNES?\b[^*]*/, "INT")).filter(Boolean);   // « Interne » → « INT »
       const tw = postes[code + TT_SUFFIX] ? code + TT_SUFFIX : null;   // « CD* » : en télétravail sur ce poste
       const inis = toks.filter((x) => !(tw && x.endsWith(TT_MARK))).map((x) => x.replace(TT_MARK, ""));
       const tele = tw ? toks.filter((x) => x.endsWith(TT_MARK)).map((x) => x.replace(TT_MARK, "")) : [];

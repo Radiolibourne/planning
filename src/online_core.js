@@ -488,7 +488,7 @@ async function calToken(code, ini) {
 // Un onglet par semaine (« DU 2 NOVEMBRE AU 6 NOVEMBRE ») : colonne A = libellé de ligne (poste), colonnes B à K = lundi matin … vendredi après-midi.
 // Lignes reconnues : déplacements Blaye / Sainte-Foy, scanner, scanner interventionnel, IRM 1 / 2 / Blaye / 3 T, salle, échos, mammographie,
 // absences (« (mat) » = le matin seulement), astreinte, notes. « * » = télétravail. Blaye avec deux noms : le 1er en mammo, le 2e en radio-écho.
-// Les postes et médecins sont ceux des paramètres actuels ; les noms longs non reconnus (internes…) sont ignorés et signalés.
+// Les postes et médecins sont ceux des paramètres actuels ; « interne » (seul ou suivi d'un nom) devient « INT » ; les autres noms longs non reconnus sont ignorés et signalés.
 const MANUEL_LIGNES = [
   [/^interventionnel scanner|^scanner interventionnel/, "SCI"], [/^scanner/, "SCAN"], [/^deplacement blaye/, "@BLAYE"],
   [/^deplacement (ste|sainte)[ -]?foy/, "SF-RE"], [/^irm 1/, "IRM1"], [/^irm 2/, "IRM2"], [/^irm blaye/, "IRMBL"], [/^irm ?:? ?3 ?t/, "IRM3T"],
@@ -502,7 +502,7 @@ function draftFromManuel(S, P) {
   const MOISL = MOIS.map((m) => m.normalize("NFD").replace(/[̀-ͯ]/g, ""));
   const lundiDe = (nom, ws) => {
     for (const t of [norm(ws.get(1, 1)), nom]) {
-      const m = /du (\d{1,2}) ([a-z]+)(?: (\d{4}))?/.exec(sansAcc(t));
+      const m = /du (\d{1,2})(?:er)? ([a-z]+)(?: (\d{4}))?/.exec(sansAcc(t));   // « DU 1er FEVRIER »
       if (!m) continue;
       const mo = MOISL.findIndex((x) => x.startsWith(m[2].slice(0, 4)));
       if (mo < 0) continue;
@@ -517,6 +517,7 @@ function draftFromManuel(S, P) {
   const ignores = new Set();
   const medecinDe = (tok) => {
     const t = sansAcc(tok).replace(/^dr /, "");
+    if (/^internes?\b/.test(t)) return "INT";   // « Interne », « interne Axel »… : affiché « INT »
     const d = docs.find((x) => x.ini.toLowerCase() === t) || docs.find((x) => x.nom && sansAcc(x.nom).replace(/^dr /, "") === t);
     if (d) return d.ini;
     if (/^[a-z]{2,4}$/.test(t) && t !== "fer") return t.toUpperCase();   // initiales inconnues des paramètres : conservées
