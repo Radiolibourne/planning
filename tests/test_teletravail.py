@@ -181,6 +181,12 @@ with sync_playwright() as p:
     pg.click("a[data-tab=qui]"); pg.wait_for_selector("#quiBody table.qpt", timeout=8000)
     pq = pg.evaluate("({ chips: document.querySelectorAll('#quiBody table.qpt .qin').length, sum: document.querySelector('#quiBody .qpsums').innerText, w: document.documentElement.scrollWidth <= innerWidth })")
     B.ok(pq["chips"] > 3 and "Libourne" in pq["sum"] and pq["w"], f"Postes → par poste : tableau par site, médecins en pastilles, résumé du jour ({pq})")
+    # trop de médecins sur une demi-journée : les pastilles passent à la ligne, aucune n'est coupée au bord
+    pq2 = pg.evaluate("""() => { const td = [...document.querySelectorAll('#quiBody table.qpt td:not(.qpn)')].find((x) => x.querySelector('.qin'));
+      for (const x of ['AAA', 'BBB', 'CCC', 'DDD', 'EEE', 'FFF']) { const s = document.createElement('span'); s.className = 'qin'; s.textContent = x; td.appendChild(s); }
+      const r = td.getBoundingClientRect(), q = [...td.querySelectorAll('.qin')];
+      return { coupe: q.some((x) => x.getBoundingClientRect().right > r.right + 0.5), lignes: new Set(q.map((x) => Math.round(x.getBoundingClientRect().top))).size }; }""")
+    B.ok(not pq2["coupe"] and pq2["lignes"] >= 2, f"Postes → par poste : beaucoup de médecins = plusieurs lignes, rien de coupé ({pq2})")
     # par personne : une ligne par médecin, vacations colorées selon le site, résumé du jour
     pg.evaluate("S.qui.day = S.published.jours.find((d) => Object.keys(S.published.cases).some((k) => k.startsWith(d + '_') && k.endsWith('-TT') && S.published.cases[k]))")
     pg.click("#quiBody [data-qm=personne]"); pg.wait_for_selector("#quiBody .qpgrid", timeout=8000)

@@ -885,6 +885,9 @@ table.rcped td.d { width: 150px; } table.rcped td.x { width: 30px; }
 #quiBody table.qpt th:first-child { width: 34%; }
 #quiBody table.qpt td { padding: 2px 6px; border-top: 1px solid var(--line); vertical-align: middle; white-space: nowrap; }
 #quiBody table.qpt td.jr { text-align: center; }
+/* trop de médecins sur une demi-journée : les pastilles passent à la ligne au lieu d'être coupées */
+#quiBody table.qpt td:not(.qpn) { white-space: normal; overflow-wrap: normal; }
+#quiBody table.qpt td .qin { vertical-align: middle; }
 #quiBody table.qpt td.qpn { font-weight: 700; border-left: 4px solid var(--qc); background: var(--qbg); overflow: hidden; text-overflow: ellipsis; }
 #quiBody table.qpt tr.me td { background: color-mix(in srgb, var(--accent) 10%, var(--panel)); }
 #quiBody .qin { display: inline-grid; place-items: center; min-width: 27px; height: 23px; padding: 0 5px; border-radius: 999px; font-weight: 800; font-size: 11.5px; background: var(--qc); color: #fff; margin: 1px 2px 1px 0; }
