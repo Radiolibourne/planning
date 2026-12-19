@@ -10,8 +10,9 @@ if(!host||!/^(?:127\.0\.0\.1|localhost):\d+$/.test(host)) throw Error('Émulateu
  try{
   await env.clearFirestore();
   await env.withSecurityRulesDisabled(async c=>{
-   await setDoc(doc(c.firestore(),'membres/MedecinFictifDA'),{ini:'DA',espace:team,email:'da@example.test'});
-   await setDoc(doc(c.firestore(),'espaces/'+team+'/config/acces'),{codeSeul:false});
+   const db=c.firestore();
+   await setDoc(doc(db,'membres/MedecinFictifDA'),{ini:'DA',espace:team,email:'da@example.test'});
+   await setDoc(doc(db,'espaces/'+team+'/config/acces'),{codeSeul:false});
   });
   const a=env.authenticatedContext('AdminFictif1234').firestore(),m=env.authenticatedContext('MedecinFictifDA').firestore(),n=env.unauthenticatedContext().firestore();
   await assertSucceeds(setDoc(doc(a,path),{version:1,interface:'premium'}));
