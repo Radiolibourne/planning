@@ -421,7 +421,7 @@ service cloud.firestore {
     }
     function priveV2(code) { return exists(acces(code)) && get(acces(code)).data.get('confidentialiteV2', false) == true; }
     match /espaces/{code}/config/{doc} {
-      allow read: if lecteur(code) && (doc in ['saisie', 'astreintes', 'acces', 'parametresEquipe']
+      allow read: if lecteur(code) && (doc in ['saisie', 'astreintes', 'acces', 'parametresEquipe', 'apparence']
         || (!priveV2(code) && doc in ['parametres', 'conges']));
     }
     match /espaces/{code}/parametresMedecins/{ini} {

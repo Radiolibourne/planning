@@ -19,6 +19,7 @@ const absence=(ini)=>({ini,d1:25000,d2:25000,periode:'Matin',motif:'',creeLe:1,s
     'membres/MedecinFictifDA':member('DA'),'membres/MedecinFictifDB':member('DB'),
     [scope('config/acces')]:{codeSeul:false,confidentialiteV2:true},
     [scope('config/parametres')]:{xlsx:'fictif'},[scope('config/conges')]:{fictif:true},
+    [scope('config/apparence')]:{version:1,interface:'classique'},
     [scope('config/parametresEquipe')]:{medecins:['DA','DB']},
     [scope('parametresMedecins/DA')]:{offA:[1]},[scope('parametresMedecins/DB')]:{offA:[2]},
     [scope('congesMedecins/DA')]:{fictif:4},[scope('congesMedecins/DB')]:{fictif:8},
@@ -33,9 +34,15 @@ const absence=(ini)=>({ini,d1:25000,d2:25000,periode:'Matin',motif:'',creeLe:1,s
   for(const p of ['config/parametres','config/conges','archives/2027-01','parametresMedecins/DB','congesMedecins/DB','astrIndispo/DB']){
    await assertFails(get(da,scope(p)));await assertSucceeds(get(a,scope(p)));
   }
-  for(const p of ['planning/publie','config/parametresEquipe','parametresMedecins/DA','congesMedecins/DA','astrIndispo/DA']){
+  for(const p of ['planning/publie','config/apparence','config/parametresEquipe','parametresMedecins/DA','congesMedecins/DA','astrIndispo/DA']){
    await assertSucceeds(get(da,scope(p)));await assertFails(get(anon,scope(p)));
   }
+  const apparence=scope('config/apparence');
+  await assertFails(setDoc(doc(da,apparence),{version:1,interface:'premium'}));
+  await assertFails(deleteDoc(doc(da,apparence)));
+  await assertSucceeds(setDoc(doc(a,apparence),{version:1,interface:'premium'}));
+  assert.equal((await get(db,apparence)).data().interface,'premium');
+  await assertSucceeds(setDoc(doc(a,apparence),{version:1,interface:'classique'}));
   // Création conjointe d'une demande et d'un motif, puis tentative croisée.
   const path=scope('indispos/fictif'),motif='motifs/fictif';
   const batch=writeBatch(da);batch.set(doc(da,path),absence('DA'));batch.set(doc(da,motif),{ini:'DA',uid:'MedecinFictifDA',motif:'fictif'});
