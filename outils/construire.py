@@ -42,7 +42,7 @@ def bibliotheques(fichiers):
 
 
 def page_en_ligne(config, params_b64):
-    tpl = lire("online.html")
+    tpl = lire("online.html").replace("/*__PREMIUM_CSS__*/", lire("premium.css"), 1)
     out = tpl.replace("/*__LIBS__*/", bibliotheques(["zip.js", "engine.js", "export.js", "online_core.js", "pdf.js", "rcp.js", "astreintes.js", "conges.js", "rcpgen.js"]), 1)
     out = out.replace('"/*__PARAMS__*/"', json.dumps(params_b64), 1)
     if config:

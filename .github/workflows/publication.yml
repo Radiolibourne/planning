@@ -39,6 +39,8 @@ jobs:
         run: python tests/lancer_tests.py
       - name: Recette WebKit et différentes largeurs
         run: python tests/test_webkit_mobile.py
+      - name: Recette interface Premium et réversibilité
+        run: python tests/test_interface_premium.py
       - uses: actions/setup-java@v4
         with:
           distribution: temurin
