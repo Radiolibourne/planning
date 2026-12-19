@@ -55,13 +55,10 @@ jobs:
           python-version: "3.12"
       - name: Construction du site
         run: python outils/construire.py
-      - name: Calendriers d'abonnement
-        env:
-          CODE_EQUIPE: ${{ secrets.CODE_EQUIPE }}
-          FIREBASE_CLE: ${{ secrets.FIREBASE_CLE }}
+      - name: Vérifier absence de calendriers personnels dans les artefacts
         run: |
-          pip install google-auth requests
-          python outils/calendriers_abonnement.py
+          test ! -d dist/cal
+          test -z "$(find dist -type f -iname '*.ics' -print -quit)"
       - name: Clé publique des notifications
         env:
           FIREBASE_CLE: ${{ secrets.FIREBASE_CLE }}

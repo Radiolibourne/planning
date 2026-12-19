@@ -39,5 +39,19 @@ with sync_playwright() as p:
     B.ok(r["rcp"] == [["DB"],["DA"],["DA"]] and r["pb"] == 0 and r["retouche"] and r["manque"] == 1, "RCP : chevauchement évité, mode tous conservé, retouche signalée, manque explicite")
     B.ok(r["alternance"] == 960 and r["inconnu"] is None, "RCP : horaire alterné et durée inconnue")
     B.ok(r["ast"] == "DB" and r["astrErreur"] > 0, "astreinte : lundi après week-end précédent évité et signalé")
+    r2 = pg.evaluate("""async () => {
+      const P = {docs:{DA:{quotite:1,offA:new Set([1]),offB:new Set([2]),nom:'SECRET',comp:{X:1}},DB:{}},refA:20000,feries:new Map([[20001,'test']]),astreintes:[],binome:[]};
+      const proj=projectionParametres(P,1), perso=projectionMedecin(P.docs.DA);
+      const conges=projectionConges({visibleMedecins:true,annees:{2027:{DA:{CA:3},DB:{CA:9}}}},'DA');
+      const s=demoStore(); await s.signIn('test@example.test','fictif');
+      const path='test/atomic';
+      await s.set(path,{publieLe:1});
+      let conflit=false;try{await s.atomic([{path,data:{publieLe:2}}],[{path,field:'publieLe',value:0}]);}catch(e){conflit=e.code==='conflict'}
+      const old=await s.get(path);
+      await s.atomic([{path,data:{publieLe:2}},{path:'test/archive',data:{publieLe:2}}],[{path,field:'publieLe',value:1}]);
+      return {prive:!JSON.stringify([proj,perso,conges]).includes('SECRET')&&!conges.annees[2027].DB,
+        conflit, old:old.publieLe, archive:(await s.get('test/archive')).publieLe};
+    }""")
+    B.ok(r2["prive"] and r2["conflit"] and r2["old"] == 1 and r2["archive"] == 2, "projections minimales et transaction avec contrôle de version")
     b.close()
 raise SystemExit(0 if B.fin() else 1)

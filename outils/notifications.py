@@ -286,6 +286,34 @@ def sujet_vapid():
     return "https://github.com/"
 
 
+def envoyer_file(envois, etat, abonnements, maintenant, envoyer_un):
+    """Réessais bornés par appareil, sans renvoyer les succès connus.
+    Une panne entre l'envoi et la sauvegarde de l'état reste un cas au-moins-une-fois.
+    """
+    if not 8 <= heure_paris(maintenant).hour < 20:
+        return etat.get("aReessayer", []), 0, [], 0
+    par_id = {a["_id"]: a for a in abonnements}
+    file = {}
+    for q in etat.get("aReessayer", []):
+        if q["id"] in par_id and q.get("ini") == par_id[q["id"]].get("ini", "") and q["expire"] > maintenant and q["essais"] < 3:
+            file[(q["id"], q["charge"]["tag"])] = q
+    for a, charge in envois:
+        # Une nouvelle notification du même type remplace l'ancienne en attente.
+        file[(a["_id"], charge["tag"])] = {"id": a["_id"], "ini": a.get("ini", ""), "charge": charge, "expire": maintenant + 24*3600000, "essais": 0}
+    suite, expires, ok, echecs = [], [], 0, 0
+    for q in file.values():
+        if q["id"] in expires: continue
+        code = envoyer_un(par_id[q["id"]], q["charge"])
+        if code in (200, 201, 202): ok += 1
+        elif code in (404, 410): expires.append(q["id"])
+        else:
+            echecs += 1
+            q = {**q, "essais": q["essais"] + 1}
+            if (code == 0 or code == 429 or 500 <= code < 600) and q["essais"] < 3:
+                suite.append(q)
+    return [q for q in suite if q["id"] not in expires], ok, expires, echecs
+
+
 def main():
     cle = os.environ.get("FIREBASE_CLE", "").strip()
     if "--cle-publique" in sys.argv:
@@ -319,17 +347,13 @@ def main():
                               fs.coll("declarations"), abonnements, etat, int(time.time() * 1000), admins,
                               fs.doc(f"{esp}/config/sauvegarde") or {})
     prive, sujet = cle_vapid(cle), sujet_vapid()
-    ok = expires = echecs = 0
-    for a, charge in envois:
-        code_http = envoyer(a, charge, prive, sujet)
-        if code_http in (200, 201, 202):
-            ok += 1
-        elif code_http in (404, 410):
-            expires += 1
-            fs.supprimer(f"abonnements/{a['_id']}")
-        else:
-            echecs += 1
-            print(f"::warning::Notification refusée ({code_http}) pour {a.get('ini', '?')}.")
+    attente, ok, expirations, echecs = envoyer_file(envois, etat, abonnements, int(time.time()*1000),
+        lambda a, charge: envoyer(a, charge, prive, sujet))
+    for ident in expirations:
+        fs.supprimer(f"abonnements/{ident}")
+    expires = len(expirations)
+    if attente or "aReessayer" in etat:
+        etat2["aReessayer"] = attente
     if etat2 != etat:
         fs.ecrire(f"{esp}/config/notifications", etat2)
     print(f"::notice::Notifications : {len(abonnements)} téléphone(s) abonné(s), {ok} envoyée(s)"

@@ -45,6 +45,16 @@ def server(op, a):
     uid = a.get('uid')
     p = a.get('path')
     if op == 'poll': return {'v': ver[0]}
+    if op == 'atomic':
+        old, v = copy.deepcopy(DB), ver[0]
+        for e in a.get('expected', []):
+            if DB.get(e['path'], {}).get(e['field']) != e['value']: return {'error': 'conflict'}
+        for w in a['writes']:
+            r = server('del' if w['data'] is None else 'set', {'path': w['path'], 'data': w['data'], 'uid': uid})
+            if 'error' in r:
+                DB.clear(); DB.update(old); ver[0] = v
+                return r
+        return {}
     if op == 'signin':
         u = USERS.get(a['email'])
         return {'uid': u[1], 'email': a['email']} if u and u[0] == a['pw'] else {'error': 'auth/invalid-credential'}
@@ -90,6 +100,17 @@ export async function getDoc(ref){ const r = await call('get', { path: ref.path 
 export async function setDoc(ref, data){ if (JSON.stringify(data).includes('undefined')) throw new Error('undefined value'); await call('set', { path: ref.path, data }); }
 export async function addDoc(ref, data){ const r = await call('add', { path: ref.path, data }); return { id: r.id }; }
 export async function deleteDoc(ref){ await call('del', { path: ref.path }); }
+export function writeBatch(fs){
+  const writes = [];
+  return {set(ref,data){writes.push({path:ref.path,data});},delete(ref){writes.push({path:ref.path,data:null});},
+    commit:()=>call('atomic',{writes,expected:[]})};
+}
+export async function runTransaction(fs,fn){
+  const writes=[], expected=[];
+  const tx={get:async(ref)=>{const s=await getDoc(ref); for(const field of ['publieLe','majLe']) expected.push({path:ref.path,field,value:s.data()?.[field]??null});return s;},
+    set(ref,data){writes.push({path:ref.path,data});},delete(ref){writes.push({path:ref.path,data:null});}};
+  const r=await fn(tx);await call('atomic',{writes,expected});return r;
+}
 export function onSnapshot(ref, next, error){
   let last = -1, stop = false;
   const tick = async () => { if (stop) return;

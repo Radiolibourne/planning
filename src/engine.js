@@ -855,7 +855,10 @@ async function solve(pr, timeLimitSec, onProgress, seed = 12345, maxIter = null)
     // plusieurs cycles de refroidissement
     const cyc = (frac * 3) % 1;
     const T = T0 * Math.pow(T1 / T0, cyc);
+    const tranche = performance.now();
     for (let k = 0; k < 4000; k++) {
+      // En mode temps réel, céder la main au navigateur même sur un téléphone lent.
+      if (maxIter == null && k && k % 128 === 0 && (performance.now() - tranche > 32 || performance.now() - t0 >= limit)) break;
       it++;
       const r = rng();
       let changes = null;
