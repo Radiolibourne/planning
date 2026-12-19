@@ -1021,6 +1021,7 @@ ul.demacc .b { font-size: 14px; }
 .planbloc .msg:empty { display: none; }
 @media (max-width: 999px) { #adminBody > .card, #adminBody .planbloc { scroll-margin-top: calc(var(--admtop, 64px) + 140px); } }
 @media (min-width: 1000px) { #adminBody > .card, #adminBody .planbloc { scroll-margin-top: 150px; } .raccourcis { grid-template-columns: repeat(4, max-content); } .racc { padding: 10px 16px; } }
+/*__PREMIUM_CSS__*/
 </style>
 </head>
 <body>
@@ -1219,6 +1220,12 @@ ul.demacc .b { font-size: 14px; }
       <div class="card" id="accueilCard">
         <div class="row acchead"><h2 style="margin:0" id="accTitre">Préparer le mois prochain</h2><span class="accprog" id="accProg"></span></div>
         <div class="msg" id="accMsg" role="status"></div>
+        <details id="interfaceAdmin"><summary>Apparence commune de l'application</summary>
+          <p class="sub">Choisissez l'interface pour toute l'équipe. Chacun conserve ses couleurs et son mode clair/sombre.</p>
+          <div class="row"><label class="f">Interface<select id="interfaceChoix" disabled><option value="classique">Classique (actuelle)</option><option value="premium">Premium (nouvelle)</option></select></label>
+          <button class="b primary" id="interfaceEnregistrer" type="button" disabled>Appliquer à toute l'équipe</button></div>
+          <div id="interfaceEtat" class="msg" role="status"></div>
+        </details>
         <ol class="etapes" id="accEtapes"></ol>
         <div class="raccourcis" id="accRacc"></div>
       </div>
@@ -1724,7 +1731,7 @@ const S = {
   unsub: [],
 };
 const base = () => `espaces/${S.code}`;
-const PATHS = { params: () => `${base()}/config/parametres`, planning: () => `${base()}/planning/publie`, indispos: () => `${base()}/indispos`, saisie: () => `${base()}/config/saisie`, astrCfg: () => `${base()}/config/astreintes`, astrInd: () => `${base()}/astrIndispo`, rcp: () => `${base()}/planning/rcp`, rcpGen: () => `${base()}/config/rcp`, conges: () => `${base()}/config/conges`, archives: () => `${base()}/archives`, sauvegarde: () => `${base()}/config/sauvegarde`, acces: () => `${base()}/config/acces`, precedent: () => `${base()}/planning/precedent`, offtrav: () => `${base()}/config/offtrav` };
+const PATHS = { apparence: () => `${base()}/config/apparence`, params: () => `${base()}/config/parametres`, planning: () => `${base()}/planning/publie`, indispos: () => `${base()}/indispos`, saisie: () => `${base()}/config/saisie`, astrCfg: () => `${base()}/config/astreintes`, astrInd: () => `${base()}/astrIndispo`, rcp: () => `${base()}/planning/rcp`, rcpGen: () => `${base()}/config/rcp`, conges: () => `${base()}/config/conges`, archives: () => `${base()}/archives`, sauvegarde: () => `${base()}/config/sauvegarde`, acces: () => `${base()}/config/acces`, precedent: () => `${base()}/planning/precedent`, offtrav: () => `${base()}/config/offtrav` };
 
 // ------------------------------------------------------------ hors connexion
 function updateOnline() { $("offlineBanner").hidden = navigator.onLine !== false || !S.store || S.store.mode === "demo"; }
@@ -1886,6 +1893,7 @@ function watchAdminCollections() {
 }
 
 function leaveSpace() {
+  S.interfaceLue = false; S.interfaceConfig = null; appliquerInterface(null);
   S.unsub.forEach((f) => f()); S.unsub = []; S.precWatch = false; S.precedent = null;
   S.code = null; S.params = S.P = S.published = S.saisie = S.rcp = S.astrCfg = S.offtrav = null; S.astrInd = []; S.indispos = []; paramsSig = "";
 }
@@ -1901,6 +1909,7 @@ function forgetCode(message) {
 async function enter(code, silent) {
   const msg = $("codeMsg");
   setMsg(msg, silent ? "" : "Vérification…");
+  if (S.code !== code) { S.interfaceLue = false; S.interfaceConfig = null; appliquerInterface(null); }
   S.code = code;
   // Code déjà mémorisé sur l'appareil : pas de vérification bloquante (ouverture possible hors connexion) ;
   // un code devenu invalide est détecté par les abonnements (accès refusé).
@@ -1933,6 +1942,19 @@ async function enter(code, silent) {
     }
   };
   S.unsub.push(S.store.watchDoc(PATHS.params(), (d) => { S.params = d; parseParams(); updateHeader(); render(); }, onErr));
+  S.unsub.push(S.store.watchDoc(PATHS.apparence(), (d) => {
+    if (S.code !== code) return;
+    S.interfaceLue = true; S.interfaceConfig = d;
+    const change = appliquerInterface(d);
+    if (change && ["general", "qui"].includes(currentTab())) render();
+    renderInterfaceAdmin();
+  }, () => {
+    if (S.code !== code) return;
+    S.interfaceLue = false; S.interfaceConfig = null;
+    const change = appliquerInterface(null);
+    if (change && ["general", "qui"].includes(currentTab())) render();
+    renderInterfaceAdmin();
+  }));
   S.unsub.push(S.store.watchDoc(PATHS.planning(), (d) => { S.published = d; updateHeader(); render(); }, onErr));
   S.unsub.push(S.store.watchDoc(PATHS.rcp(), (d) => { S.rcp = d; render(); }, () => {}));
   S.unsub.push(S.store.watchDoc(PATHS.conges(), (d) => { S.conges = d; render(); }, () => {}));
@@ -2432,6 +2454,41 @@ function brancherMoisMon(listeMois, nHalfDe, pub) {
 }
 
 // Onglet Calendrier : abonnement (mise à jour automatique) ou import ponctuel du mois
+// ------------------------------------------------------------ Interface commune, sans effet sur les données métier
+function interfacePremium() { return document.documentElement.dataset.interface === "premium"; }
+function appliquerInterface(d) {
+  const avant = interfacePremium();
+  if (d && d.version === 1 && d.interface === "premium") document.documentElement.dataset.interface = "premium";
+  else delete document.documentElement.dataset.interface;
+  return avant !== interfacePremium();
+}
+function renderInterfaceAdmin() {
+  const choix = $("interfaceChoix"), bouton = $("interfaceEnregistrer"), etat = $("interfaceEtat");
+  if (!choix || !S.admin) return;
+  const mode = interfacePremium() ? "premium" : "classique";
+  if (choix.dataset.actif !== mode) { choix.value = mode; choix.dataset.actif = mode; }
+  choix.disabled = !S.interfaceLue || !!S.interfaceBusy;
+  bouton.disabled = choix.disabled || choix.value === mode;
+  if (!S.interfaceBusy) setMsg(etat, !S.interfaceLue ? "Réglage indisponible. Interface classique par défaut." : "Interface active : " + (mode === "premium" ? "Premium" : "Classique"));
+}
+$("interfaceChoix").onchange = renderInterfaceAdmin;
+$("interfaceEnregistrer").onclick = async () => {
+  if (!S.admin || !S.interfaceLue || S.interfaceBusy || !S.code) return;
+  const mode = $("interfaceChoix").value, code = S.code;
+  if (!["classique", "premium"].includes(mode) || mode === (interfacePremium() ? "premium" : "classique")) return;
+  if (!confirm("Appliquer l’interface " + mode + " à toute l’équipe ? Aucun planning ne sera modifié.")) return;
+  S.interfaceBusy = true; renderInterfaceAdmin();
+  setMsg($("interfaceEtat"), "Enregistrement…");
+  try {
+    await S.store.set(PATHS.apparence(), {version:1, interface:mode});
+  } catch (e) {
+    if (S.code === code) { S.interfaceBusy = false; renderInterfaceAdmin(); setMsg($("interfaceEtat"), "Enregistrement impossible : " + e.message, "err"); }
+    return;
+  } finally { S.interfaceBusy = false; }
+  if (S.code === code) renderInterfaceAdmin();
+};
+matchMedia("(max-width:999px)").addEventListener("change", () => { if (interfacePremium() && S.code && currentTab() === "general") renderGeneral(); });
+
 // ------------------------------------------------------------ Apparence (propre à cet appareil)
 const PALETTES = [["vert", "Vert", "#0e5a63", "#d9e9e7"], ["bleu", "Bleu", "#1f4e8c", "#dde7f3"], ["bordeaux", "Bordeaux", "#8c1c3a", "#f6e3e7"],
   ["violet", "Violet", "#4b3a8c", "#e8e3f5"], ["ardoise", "Ardoise", "#36454f", "#e4e7ea"], ["terracotta", "Terracotta", "#a3472a", "#f6e6dc"]];
@@ -2636,14 +2693,14 @@ async function fillSubscription(ini) {
 
 // Tableau (général, lecture seule ou édition)
 function planningTable(draft, opts) {
-  const { mode, week, editable, highlight, mois } = opts;
+  const { mode, week, editable, highlight, mois, colonnes } = opts;
   const days = draft.jours.filter((d) => (week === "all" ? !mois || moisDeJour(d) === mois : mondayOf(d) === week));
-  const ordre = postesAffiches(draft);   // télétravail : sur le poste, avec une étoile
+  const ordre = postesAffiches(draft).filter(c => mode !== "poste" || !colonnes || colonnes.includes(c));   // télétravail : sur le poste, avec une étoile
   const sites = draft.sites.filter((s) => ordre.some((c) => draft.postes[c] && draft.postes[c].site === s));
   const sc = (site) => "s" + ((draft.sites.indexOf(site) % 3) + 1);
   let head;
   const pd = mode === "medecin" ? perDoctor(draft) : null;
-  const docs = mode === "medecin" ? Object.keys(pd) : [];
+  const docs = mode === "medecin" ? Object.keys(pd).filter(c => !colonnes || colonnes.includes(c)) : [];
   if (mode === "poste") {
     head = `<tr><th class="lead" rowspan="2">Date</th><th rowspan="2">Pér.</th>${sites.map((s) => `<th class="${sc(s)}" colspan="${ordre.filter((c) => draft.postes[c].site === s).length}">${esc(s)}</th>`).join("")}</tr>
       <tr>${ordre.map((c) => `<th class="${sc(draft.postes[c].site)}" title="${esc(draft.postes[c].label)}">${esc(libelleCourt(draft.postes[c].label))}</th>`).join("")}</tr>`;
@@ -2668,7 +2725,7 @@ function planningTable(draft, opts) {
           const need = (draft.postes[c] && draft.postes[c].need) || 1;
           const cls = [!occ.length ? "closed" : occ.length < need ? "part" : "", editable ? "ed" : "", editable && draft.verrous && draft.verrous[k] ? "lock" : "", highlight && occ.some((o) => o.ini === highlight) ? "me" : ""].filter(Boolean).join(" ");
           const lab = (o) => (o.tt ? `<i class="tt" title="télétravail">${esc(o.ini)}*</i>` : esc(o.ini));
-          row += `<td class="${cls}"${editable ? ` data-k="${k}" tabindex="0"` : ""}>${occ.length ? occ.map((o) => editable && GLISSER ? `<span class="dz" draggable="true" data-ini="${esc(o.ini)}">${lab(o)}</span>` : lab(o)).join(" / ") : "FERMÉ"}</td>`;
+          row += `<td class="${cls}"${editable ? ` data-k="${k}" tabindex="0"` : ""}>${occ.length ? occ.map((o) => editable && GLISSER ? `<span class="dz" draggable="true" data-ini="${esc(o.ini)}">${lab(o)}</span>` : interfacePremium() && highlight && o.ini === highlight ? `<span class="own-initial">${lab(o)}</span>` : lab(o)).join(" / ") : "FERMÉ"}</td>`;
         }
       } else {
         for (const ini of docs) {
@@ -2685,7 +2742,7 @@ function planningTable(draft, opts) {
       body += row + "</tr>";
     }
   }
-  return `<div class="tablewrap"><table class="pl${editable ? " edit" : ""}"><thead>${head}</thead><tbody>${body}</tbody></table></div>`;
+  return `<div class="tablewrap${colonnes ? " premium-compact" : ""}"><table class="pl${editable ? " edit" : ""}"><thead>${head}</thead><tbody>${body}</tbody></table></div>`;
 }
 
 // Libellés de postes raccourcis pour les tableaux (le libellé complet reste en info-bulle)
@@ -2699,7 +2756,10 @@ function semaineTable(draft, lundi, highlight) {
   if (!jours.length) return `<div class="empty">Pas de jour planifié cette semaine.</div>`;
   const ordre = postesAffiches(draft);
   const sites = draft.sites.filter((s) => ordre.some((c) => draft.postes[c] && draft.postes[c].site === s));
-  const nom = (o) => (o.tt ? `<i class="tt" title="télétravail">${esc(o.ini)}*</i>` : esc(o.ini));
+  const nom = (o) => {
+    const lab = o.tt ? `<i class="tt" title="télétravail">${esc(o.ini)}*</i>` : esc(o.ini);
+    return interfacePremium() && highlight && o.ini === highlight ? `<span class="own-initial">${lab}</span>` : lab;
+  };
   const demi = (d, h, c) => {
     const dh = h === "M" ? "hmat" : "hapm";   // matin / après-midi : bandes de couleur
     if (!caseOuverte(draft, d, h, c)) return `<span class="na ${dh}">—</span>`;
@@ -2846,10 +2906,24 @@ function renderGeneral() {
   const semHtml = htmlSemaines(pub, S.genView, "gen", S.genView.mode !== "semaine");
   const { sems } = choixSemaine(pub, S.genView);
   const week = S.genView.week;
+  let colonnes, filtre = "";
+  const mode = S.genView.mode;
+  if (interfacePremium() && matchMedia("(max-width:999px)").matches && ["poste","medecin"].includes(mode)) {
+    const liste = mode === "poste" ? postesAffiches(pub) : Object.keys(perDoctor(pub));
+    const groupes = [];
+    for (let i=0; i<liste.length; i+=3) groupes.push(liste.slice(i,i+3));
+    const st = S.genView.colonnes ||= {};
+    const def = mode === "medecin" ? Math.max(0,groupes.findIndex(g=>g.includes(S.me))) : 0;
+    const sel = st[mode] === "all" ? "all" : groupes[st[mode]] ? st[mode] : String(def);
+    colonnes = sel === "all" ? undefined : groupes[sel];
+    const label = c => mode === "poste" ? libelleCourt(pub.postes[c].label) : c;
+    filtre = `<div class="premium-colonnes"><label>Colonnes affichées<select id="genColonnes">${groupes.map((g,i)=>`<option value="${i}" ${String(i)===sel?"selected":""}>${g.map(c=>esc(label(c))).join(" · ")}</option>`).join("")}<option value="all" ${sel==="all"?"selected":""}>Toutes (défilement horizontal)</option></select></label></div>`;
+  }
   $("genBody").innerHTML = `<div class="genctl"><div class="toolbar genvues">${seg}</div><div class="genexp"><button class="b mini" id="genPdf" type="button" title="PDF de la semaine"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 4v11m0 0-4-4m4 4 4-4M5 19h14"/></svg>PDF</button>${S.P ? `<button class="b mini" id="genXlsx" type="button" title="Planning complet en Excel"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 4v11m0 0-4-4m4 4 4-4M5 19h14"/></svg>Excel</button>` : ""}</div>
-    <div class="toolbar semtool">${semHtml}</div></div><div class="msg" id="genMsg" role="status"></div>` + (S.genView.mode === "semaine"
+    <div class="toolbar semtool">${semHtml}</div></div><div class="msg" id="genMsg" role="status"></div>` + filtre + (S.genView.mode === "semaine"
       ? semaineTable(pub, week === "all" ? (sems[0] ? sems[0].lundi : resolveWeek(pub, "cur")) : week, S.me)
-      : planningTable(pub, { mode: S.genView.mode, week, mois: S.genView.mois, editable: false, highlight: S.me }));
+      : planningTable(pub, { mode: S.genView.mode, week, mois: S.genView.mois, editable: false, highlight: S.me, colonnes }));
+  if ($("genColonnes")) $("genColonnes").onchange = e => { S.genView.colonnes[mode] = e.target.value; renderGeneral(); };
   indiceDefilement($("genBody"));
   $("genBody").querySelectorAll(".seg button").forEach((b) => b.onclick = () => { S.genView.mode = b.dataset.mode; renderGeneral(); });
   brancherSemaines($("genBody"), S.genView, "gen", renderGeneral);
@@ -3216,6 +3290,7 @@ function renderQui() {
       <input type="search" id="quiQ" placeholder="${S.qui.mode === "poste" ? "Filtrer (IRM, Blaye…)" : "Filtrer : initiales"}" value="${esc(S.qui.q)}" aria-label="Filtrer">
       ${d !== today && pub.jours.includes(today) ? `<button class="x" id="quiToday">Aujourd'hui</button>` : ""}
     </div>
+    ${interfacePremium() ? `<div class="premium-daystrip" aria-label="Jours de la semaine">${Array.from({length:7},(_,i)=>mondayOf(d)+i).map(j=>`<button type="button" data-quijour="${j}" aria-label="${JOURS[weekday(j)]} ${fmtDay(j)}" aria-pressed="${j===d}" ${j<pub.start||j>pub.end?"disabled":""}>${JC[weekday(j)]}<b>${fmtDay(j,false).slice(0,2)}</b></button>`).join("")}</div>` : ""}
     <h3 style="margin:6px 0 8px">${JOURS[weekday(d)]} ${fmtDay(d)}</h3>`;
   const q = S.qui.q.trim().toLowerCase();
   const match = (t) => !q || t.toLowerCase().includes(q);
@@ -3285,6 +3360,7 @@ function renderQui() {
   }
   body.innerHTML = html;
   const go = (x) => { if (x !== undefined) { S.qui.day = x; renderQui(); } };
+  body.querySelectorAll("[data-quijour]").forEach(b=>b.onclick=()=>go(+b.dataset.quijour));
   $("quiPrev").onclick = () => go(prev);
   $("quiNext").onclick = () => go(next);
   if ($("quiToday")) $("quiToday").onclick = () => go(today);
@@ -3760,6 +3836,7 @@ function renderAdmin() {
   $("adminBody").classList.toggle("sansParams", !S.P);
   if (S.store.mode === "demo") $("loginSub").textContent = "Démonstration : saisissez n'importe quelle adresse et n'importe quel mot de passe.";
   if (!S.admin) return;
+  renderInterfaceAdmin();
   if (!S.precWatch) { S.precWatch = true; S.unsub.push(S.store.watchDoc(PATHS.precedent(), (d) => { S.precedent = d; renderDraft(); }, () => {})); }
   renderRcpAdmin();
   renderRcpGen();
