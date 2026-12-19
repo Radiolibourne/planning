@@ -29,6 +29,7 @@ etapes = [
     ("Hors ligne : astreintes", [sys.executable, os.path.join(ICI, "test_hors_ligne_astreintes.py")]),
     ("Compteurs de congés", [sys.executable, os.path.join(ICI, "test_conges.py")]),
     ("Générateur des RCP", [sys.executable, os.path.join(ICI, "test_rcp_generateur.py")]),
+    ("Cas limites", [sys.executable, os.path.join(ICI, "test_cas_limites.py")]),
     ("Outils de l'administrateur", [sys.executable, os.path.join(ICI, "test_outils_admin.py")]),
 ]
 resultats = []

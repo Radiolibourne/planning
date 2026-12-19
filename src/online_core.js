@@ -398,6 +398,9 @@ service cloud.firestore {
     match /motifs/{id} {
       allow read, delete: if admin() || (request.auth != null && resource.data.uid == request.auth.uid);
       allow create, update: if admin() || (request.auth != null && membre()
+        && (resource == null || resource.data.uid == request.auth.uid)
+        && exists(/databases/$(database)/documents/espaces/${teamCode}/indispos/$(id))
+        && get(/databases/$(database)/documents/espaces/${teamCode}/indispos/$(id)).data.ini == moi().ini
         && request.resource.data.keys().hasOnly(['ini', 'uid', 'motif'])
         && request.resource.data.uid == request.auth.uid && request.resource.data.ini == moi().ini
         && request.resource.data.motif is string && request.resource.data.motif.size() <= 100);

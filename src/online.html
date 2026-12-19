@@ -3123,7 +3123,7 @@ function genererAstrAdmin(garder) {
   setMsg(msg, "Génération…");
   setTimeout(() => {
     try {
-      const res = genererAstreintes({ du: c.du, au: c.au, participants: parts, indispo, fixes, ecart: c.ecart ?? 3, points: c.points, feries: feriesP, historique, graine: Date.now() % 100000 });
+      const res = genererAstreintes({ du: c.du, au: c.au, participants: parts, indispo, fixes, ecart: c.ecart ?? 3, points: c.points, feries: feriesP, historique, voisines: (S.P && S.P.astreintes) || [], graine: Date.now() % 100000 });
       ASTR_RES = { res, indispo, ecart: c.ecart ?? 3, historique };
       setMsg(msg, res.aPourvoir.length ? `${res.aPourvoir.length} astreinte(s) sans personne disponible : à attribuer à la main (en rouge).` : "Astreintes générées : vérifiez puis enregistrez.", res.aPourvoir.length ? "err" : "ok");
       renderAstrRes();
@@ -3332,7 +3332,8 @@ $("sauvBtn").addEventListener("click", async () => {
     const complet = planningComplet();
     const tout = { version: 1, faitLe: new Date().toISOString(), par: (S.auth && S.auth.email) || "",
       publie: S.published, archives: S.archives || [], absences: S.indispos, motifs: S.motifs, saisie: S.saisie, rcp: S.rcp,
-      astreintes: { reglages: S.astrCfg, indisponibilites: S.astrInd }, comptes: S.membres || [], declarations: S.declarations || [], journal: S.journal || [] };
+      astreintes: { reglages: S.astrCfg, indisponibilites: S.astrInd },
+      conges: S.conges || null, offtrav: S.offtrav || null, rcpCfg: S.rcpCfg || null, comptes: S.membres || [], declarations: S.declarations || [], journal: S.journal || [] };
     const fichiers = [{ name: "sauvegarde.json", data: JSON.stringify(tout) }];
     if (S.params && S.params.xlsx) fichiers.push({ name: S.params.nom || "parametres.xlsx", data: b64ToBytes(S.params.xlsx) });
     if (complet) fichiers.push({ name: "plannings_par_mois.xlsx", data: await planningsXlsx(complet) });
@@ -3350,6 +3351,7 @@ function congesDe(ini, an, extra = null) {
   const doc = S.P && (S.P.docs[ini] || S.P.docs[I]);
   const feries = feriesPeriode(dayFromYMD(an, 1, 1), dayFromYMD(an, 12, 31), S.P && S.P.feries);
   const liste = (st) => S.indispos.filter((x) => String(x.ini).toUpperCase() === I && st.includes(statutInd(x)))
+    .sort((a, b) => st.indexOf(statutInd(a)) - st.indexOf(statutInd(b)) || (a.creeLe || 0) - (b.creeLe || 0))
     .map((x) => ({ d1: x.d1, d2: x.d2, periode: x.periode, type: typeConge(motifDe(x)) })).filter((x) => x.type);
   const reg = (S.conges && S.conges.annees && S.conges.annees[an] && S.conges.annees[an][I]) || {};
   const droits = droitsConges(reg, doc ? doc.quotite : 1, S.conges && S.conges.defauts);
@@ -3425,7 +3427,8 @@ function renderCongesAdmin() {
         return `<tr data-ini="${esc(ini)}"><td>${esc(ini)}</td>${CONGE_TYPES.map((t) => `<td style="text-align:left">droits ${champ(t, r[t], nb(c.droits[t].droit))} report ${champ("report" + t, r["report" + t], "0")} déjà pris ${champ("aj" + t, r["aj" + t], "0")}</td>`).join("")}
           <td><button class="b primary" data-cong-ok type="button" style="min-height:32px;padding:3px 10px">OK</button> <button class="x" data-cong-annul type="button">Annuler</button></td></tr>`;
       }
-      return `<tr data-ini="${esc(ini)}"><td>${esc(ini)}</td>${CONGE_TYPES.map((t) => {
+      const conflit = c.avecAttente.conflits.length ? `<span class="small" style="color:var(--err)"> · Motifs incompatibles : à vérifier (${[...new Set(c.avecAttente.conflits.map((x) => fmtDay(x.d, false)))].join(", ")})</span>` : "";
+      return `<tr data-ini="${esc(ini)}"><td>${esc(ini)}${conflit}</td>${CONGE_TYPES.map((t) => {
         const total = c.droits[t].droit + c.droits[t].report, pris = c.pris[t] + c.droits[t].ajust, reste = total - pris;
         return `<td title="${nb(pris)} pris sur ${nb(total)}"${reste < 0 ? ' style="color:var(--err);font-weight:700"' : ""}>${nb(reste)}${c.attente[t] ? ` <span class="small muted">(−${nb(c.attente[t])})</span>` : ""}</td>`;
       }).join("")}<td><button class="x" data-cong-edit type="button">Modifier</button></td></tr>`;

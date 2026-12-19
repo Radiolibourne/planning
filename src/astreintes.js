@@ -89,6 +89,27 @@ function hasard(graine) {   // mulberry32
   return () => { a |= 0; a = (a + 0x6D2B79F5) | 0; let t = Math.imul(a ^ (a >>> 15), 1 | a); t = (t + Math.imul(t ^ (t >>> 7), 61 | t)) ^ t; return ((t ^ (t >>> 14)) >>> 0) / 4294967296; };
 }
 
+// Astreintes connues entièrement hors de la période : reconstruire les blocs
+// selon les mêmes règles (y compris les week-ends courts). Un bloc qui traverse
+// la frontière est traité séparément par l'administrateur, pas comme deux gardes.
+function astreintesVoisines(liste, du, au, ecart, feries) {
+  const marge = Math.max(3, ecart + 4), debut = du - marge, fin = au + marge;
+  const jours = new Map();
+  for (const a of liste || []) {
+    if (!a.ini || a.d < debut || a.d > fin || (a.d >= du && a.d <= au)) continue;
+    if (!jours.has(a.d)) jours.set(a.d, new Set());
+    jours.get(a.d).add(String(a.ini).toUpperCase());
+  }
+  return unitesAstreinte(debut, fin, feriesPeriode(debut, fin, feries))
+    .filter((u) => u.fin < du || u.debut > au)
+    .flatMap((u) => [...new Set(u.jours.flatMap((d) => [...(jours.get(d) || [])]))].map((qui) => ({ ...u, qui })));
+}
+
+function astreintesCompatibles(a, b, ecart) {
+  const [x, y] = a.debut < b.debut ? [a, b] : [b, a];
+  return !(x.type === "W" && y.debut === x.fin + 1) && y.debut - x.fin - 1 >= ecart;
+}
+
 // opts : {du, au, participants: [{id, quotite}], indispo: {id: [jours]}, fixes: Map(jour → id), ecart, feries: Map,
 //        points: {S, W, F}, historique, graine, iterations}
 function genererAstreintes(opts) {
@@ -97,6 +118,7 @@ function genererAstreintes(opts) {
   const PTS = astrPoints(opts.points);
   const feries = feriesPeriode(du, au, opts.feries);
   const U = unitesAstreinte(du, au, feries);
+  const voisines = astreintesVoisines(opts.voisines, du, au, ecart, opts.feries);
   const TU = U.map(typesUnite), PU = U.map((u) => pointsUnite(u, PTS));
   const P = participants.filter((p) => p && p.id && (p.quotite ?? 1) > 0);
   const ids = P.map((p) => p.id);
@@ -125,15 +147,12 @@ function genererAstreintes(opts) {
   const KCAT = { S: 0.1, W: 4 * (1 + PTS.W ** 2), F: 4 * (1 + PTS.F ** 2) };
   const dispo = (id, u) => u.jours.every((d) => !indispo[id] || !indispo[id].has(d));
   // compatibilité de deux unités pour une même personne
-  const compatible = (a, b) => {
-    const [x, y] = a.debut < b.debut ? [a, b] : [b, a];
-    if (x.type === "W" && y.debut === x.fin + 1) return false;    // pas le lundi qui suit son week-end
-    return y.debut - x.fin - 1 >= ecart;
-  };
+  const compatible = (a, b) => astreintesCompatibles(a, b, ecart);
+  const voisinOK = (id, u) => voisines.every((v) => v.qui !== id || compatible(v, u));
   const listes = {};   // id → indices d'unités attribuées
   for (const id of ids) listes[id] = [];
   qui.forEach((id, k) => { if (id && listes[id]) listes[id].push(k); });
-  const faisable = (id, k, sauf = -1) => listes[id].every((j) => j === k || j === sauf || compatible(U[j], U[k]));
+  const faisable = (id, k, sauf = -1) => voisinOK(id, U[k]) && listes[id].every((j) => j === k || j === sauf || compatible(U[j], U[k]));
   const coutPersonne = (id) => {
     if (!cible[id]) return 0;
     const c = { S: 0, W: 0, F: 0 };
@@ -193,7 +212,7 @@ function genererAstreintes(opts) {
   const compteurs = {}, points = {};
   for (const id of ids) { const { points: p, ...c } = bil[id]; compteurs[id] = c; points[id] = p; }
   return {
-    unites, compteurs, cibles: cible, nb, points, ciblePts, pts: PTS,
+    unites, voisines, compteurs, cibles: cible, nb, points, ciblePts, pts: PTS,
     aPourvoir: U.filter((u, k) => !qui[k]).map((u) => u.debut),
   };
 }
@@ -205,6 +224,8 @@ function controlerAstreintes(res, indispo, ecart) {
   for (const u of res.unites) {
     if (!u.qui) continue;
     if (u.jours.some((d) => indispo[u.qui] && new Set(indispo[u.qui]).has(d))) pb.push(`${u.qui} indisponible le ${fmtDay(u.debut, false)}`);
+    for (const v of res.voisines || []) if (v.qui === u.qui && !astreintesCompatibles(v, u, ecart))
+      pb.push(`${u.qui} : conflit avec une astreinte hors période (${fmtDay(v.debut, false)} et ${fmtDay(u.debut, false)})`);
     (parQui[u.qui] = parQui[u.qui] || []).push(u);
   }
   for (const [q, us] of Object.entries(parQui)) {

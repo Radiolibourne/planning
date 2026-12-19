@@ -99,17 +99,17 @@ def jeton_vapid(endpoint, cle_privee, sujet, maintenant=None):
 
 def envoyer(abonnement, charge, cle_privee, sujet, ouvrir=urllib.request.urlopen):
     """Envoie une notification. Renvoie le code HTTP (201 = reçu ; 404 / 410 = abonnement expiré)."""
-    corps = chiffrer(json.dumps(charge, ensure_ascii=False).encode(), abonnement["p256dh"], abonnement["auth"])
-    req = urllib.request.Request(abonnement["endpoint"], data=corps, method="POST", headers={
-        "Content-Encoding": "aes128gcm", "Content-Type": "application/octet-stream", "TTL": "86400", "Urgency": "normal",
-        "Authorization": f"vapid t={jeton_vapid(abonnement['endpoint'], cle_privee, sujet)}, k={b64u(publique_brute(cle_privee))}",
-    })
     try:
+        corps = chiffrer(json.dumps(charge, ensure_ascii=False).encode(), abonnement["p256dh"], abonnement["auth"])
+        req = urllib.request.Request(abonnement["endpoint"], data=corps, method="POST", headers={
+            "Content-Encoding": "aes128gcm", "Content-Type": "application/octet-stream", "TTL": "86400", "Urgency": "normal",
+            "Authorization": f"vapid t={jeton_vapid(abonnement['endpoint'], cle_privee, sujet)}, k={b64u(publique_brute(cle_privee))}",
+        })
         with ouvrir(req, timeout=20) as r:
             return r.status
     except urllib.error.HTTPError as e:
         return e.code
-    except Exception:            # réseau : on réessaiera à l'heure suivante
+    except Exception:            # échec isolé de cet abonnement
         return 0
 
 
@@ -171,7 +171,7 @@ def planifier(publie, saisie, indispos, declarations, abonnements, etat, mainten
             faits[k] = maintenant_ms
             if premier or (j == RAPPELS[0] and reste <= RAPPELS[1]):   # rappel dépassé : on n'envoie que le plus récent
                 continue
-            avec = {str(x.get("ini", "")).upper() for x in indispos if x.get("d2", 0) >= c["du"] and x.get("d1", 0) <= c["au"]}
+            avec = {str(x.get("ini", "")).upper() for x in indispos if x.get("statut") != "refusee" and x.get("d2", 0) >= c["du"] and x.get("d1", 0) <= c["au"]}
             aucune = {str(x.get("ini", "")).upper() for x in declarations if (x.get("aucune") or {}).get(cle)}
             quand = "ce soir" if reste <= 0 else "demain soir" if reste == 1 else f"le {fmt_jour(c['limite'])}"
             charge = {"title": "Absences à déclarer",
