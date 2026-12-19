@@ -34,9 +34,17 @@ jobs:
       - name: Outils de test
         run: |
           pip install -r outils/requirements.txt
-          python -m playwright install --with-deps chromium
+          python -m playwright install --with-deps chromium webkit
       - name: Construction et tests
         run: python tests/lancer_tests.py
+      - name: Recette interface Premium et réversibilité
+        run: python tests/test_interface_premium.py
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: "21"
+      - name: Règles du réglage d'apparence sur émulateur exclusivement
+        run: bash tests/emulateur/run.sh
 
   publication:
     needs: tests
