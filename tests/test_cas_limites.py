@@ -53,5 +53,21 @@ with sync_playwright() as p:
         conflit, old:old.publieLe, archive:(await s.get('test/archive')).publieLe};
     }""")
     B.ok(r2["prive"] and r2["conflit"] and r2["old"] == 1 and r2["archive"] == 2, "projections minimales et transaction avec contrôle de version")
+    # Export équipe sans consulter le classeur complet ni exposer de note privée.
+    from io import BytesIO
+    from openpyxl import load_workbook
+    raw = pg.evaluate("""async () => {
+      const d=dayFromYMD(2027,1,4), p={site:'A',label:'IRM',need:1};
+      const draft={start:d,end:d,jours:[d],ordre:['IRM','IRM-TT'],sites:['A','Télétravail'],mainSite:'A',
+        medecins:['DA','DB'],postes:{IRM:p,'IRM-TT':{...p,site:'Télétravail'}},semaines:[{lundi:d,type:'A'}],
+        cases:{[d+'_M_IRM']:'DA',[d+'_AM_IRM-TT']:'DB'},statuts:{DA:{[d+'_AM']:'ABS'}},
+        notes:{[d]:['bureau SECRET','Astreinte : DA']}};
+      return Array.from(await exportPlanningSnapshot(draft));
+    }""")
+    wb=load_workbook(BytesIO(bytes(raw)))
+    cellules=" ".join(str(c.value) for ws in wb for row in ws for c in row)
+    B.ok(wb.sheetnames==["Planning par poste","Statuts","Planning par médecin"] and
+         "DA" in cellules and "DB*" in cellules and "ABS" in cellules and "SECRET" not in cellules,
+         "Excel équipe : données publiées, télétravail et absence préservés, pas de notes privées")
     b.close()
 raise SystemExit(0 if B.fin() else 1)

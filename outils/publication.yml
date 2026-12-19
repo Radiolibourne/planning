@@ -34,9 +34,11 @@ jobs:
       - name: Outils de test
         run: |
           pip install -r outils/requirements.txt
-          python -m playwright install --with-deps chromium
+          python -m playwright install --with-deps chromium webkit
       - name: Construction et tests
         run: python tests/lancer_tests.py
+      - name: Recette WebKit et différentes largeurs
+        run: python tests/test_webkit_mobile.py
 
   publication:
     needs: [tests, regles]

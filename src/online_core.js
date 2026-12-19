@@ -65,6 +65,28 @@ function assignFromDraft(pr, draft) {
   return assign;
 }
 
+// Export équipe depuis les données déjà publiées, sans le classeur de paramètres.
+async function exportPlanningSnapshot(draft, du = draft.start, au = draft.end) {
+  const days = draft.jours.filter(d => d >= du && d <= au);
+  const docs = Object.keys(perDoctor(draft));
+  const postes = draft.ordre, pIdx = Object.fromEntries(postes.map((c,i)=>[c,i]));
+  const pTT = postes.map(c=>c.endsWith(TT_SUFFIX) && pIdx[c.slice(0,-TT_SUFFIX.length)] !== undefined);
+  const pBase = postes.map((c,i)=>pTT[i] ? pIdx[c.slice(0,-TT_SUFFIX.length)] : i);
+  const po = postes.map((c,i)=>({...draft.postes[c],tt:pTT[i]}));
+  const P = {start:du,end:au,siteList:draft.sites,mainSite:draft.mainSite,
+    postes:Object.fromEntries(postes.map((c,i)=>[c,po[i]])),docs:Object.fromEntries(docs.map(i=>[i,{}]))};
+  const slots = days.flatMap(d=>HALVES.map(h=>({d,h})));
+  const weeks = [...new Set(days.map(mondayOf))];
+  const weekType = new Map((draft.semaines||[]).map(w=>[w.lundi,w.type]));
+  const daysOfWeek = weeks.map(w=>days.flatMap((d,i)=>mondayOf(d)===w?[i]:[]));
+  const slotsOfDay = days.map((_,i)=>[i*2,i*2+1]);
+  const open = slots.map(sl=>postes.map(c=>caseOuverte(draft,sl.d,sl.h,c)));
+  const status = docs.map(ini=>slots.map(sl=>draft.statuts?.[ini]?.[`${sl.d}_${sl.h}`]||""));
+  const notes = new Map(days.map(d=>[d,notesDuJour(draft,d)]).filter(([,n])=>n.length));
+  const pr={P,slots,docs,postes,po,weeks,days,pIdx,pTT,pBase,weekType,daysOfWeek,slotsOfDay,open,status,notes};
+  return exportPlanning(pr,{assign:assignFromDraft(pr,draft),iterations:0},[],{equipe:true});
+}
+
 function eventsFromDraft(draft, onlyIni) {
   const ev = new Map();
   for (const [k, v] of Object.entries(draft.cases)) {

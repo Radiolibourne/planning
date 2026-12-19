@@ -2910,7 +2910,7 @@ function renderGeneral() {
   const semHtml = htmlSemaines(pub, S.genView, "gen", S.genView.mode !== "semaine");
   const { sems } = choixSemaine(pub, S.genView);
   const week = S.genView.week;
-  $("genBody").innerHTML = `<div class="genctl"><div class="toolbar genvues">${seg}</div><div class="genexp"><button class="b mini" id="genPdf" type="button" title="PDF de la semaine"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 4v11m0 0-4-4m4 4 4-4M5 19h14"/></svg>PDF</button>${S.P && S.P.posteOrder ? `<button class="b mini" id="genXlsx" type="button" title="Planning complet en Excel"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 4v11m0 0-4-4m4 4 4-4M5 19h14"/></svg>Excel</button>` : ""}</div>
+  $("genBody").innerHTML = `<div class="genctl"><div class="toolbar genvues">${seg}</div><div class="genexp"><button class="b mini" id="genPdf" type="button" title="PDF de la semaine"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 4v11m0 0-4-4m4 4 4-4M5 19h14"/></svg>PDF</button>${pub ? `<button class="b mini" id="genXlsx" type="button" title="Planning complet en Excel"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 4v11m0 0-4-4m4 4 4-4M5 19h14"/></svg>Excel</button>` : ""}</div>
     <div class="toolbar semtool">${semHtml}</div></div><div class="msg" id="genMsg" role="status"></div>` + (S.genView.mode === "semaine"
       ? semaineTable(pub, week === "all" ? (sems[0] ? sems[0].lundi : resolveWeek(pub, "cur")) : week, S.me)
       : planningTable(pub, { mode: S.genView.mode, week, mois: S.genView.mois, editable: false, highlight: S.me }));
@@ -3246,10 +3246,16 @@ async function enregistrerAstrRes() {
 // Médecins : le planning seul. Administrateurs (onglet Statistiques) : version complète avec synthèse et contrôles.
 async function downloadPublishedXlsx(msgEl, complet = false, periode = null) {
   const pub = S.published;
-  if (!pub || !S.P?.posteOrder) return;
+  if (!pub || (complet && !S.P?.posteOrder)) return;
   setMsg(msgEl, "Préparation du fichier…");
   try {
     const [du, au] = periode ? [Math.max(pub.start, periode[0]), Math.min(pub.end, periode[1])] : [pub.start, pub.end];
+    if (!complet) {
+      const bytes = await exportPlanningSnapshot(pub,du,au);
+      const x = ymd(du);
+      saveFile(bytes, periode ? `planning_radiologie_${toInput(du)}_au_${toInput(au)}.xlsx` : `planning_radiologie_${x.y}-${pad2(x.m)}.xlsx`, XLSX_TYPE);
+      setMsg(msgEl,""); return;
+    }
     const pr = problemFor(du, au);
     if (pub.notes) pr.notes = new Map(Object.keys(pub.notes).map((d) => [+d, notesDuJour(pub, d)]).filter(([, t]) => t.length));
     const R = { assign: assignFromDraft(pr, pub), iterations: 0 };
