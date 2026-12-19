@@ -39,6 +39,12 @@ jobs:
         run: python tests/lancer_tests.py
       - name: Recette WebKit et différentes largeurs
         run: python tests/test_webkit_mobile.py
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: "21"
+      - name: Règles Firestore sur émulateur exclusivement
+        run: bash tests/emulateur/run.sh
 
   publication:
     needs: [tests, regles]
