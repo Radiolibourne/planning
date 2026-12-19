@@ -70,6 +70,14 @@ CALCUL = """async (b64) => {
   const pr = buildProblem(P);
   const R = await solve(pr, 60, undefined, 12345, 3000000);   // nombre d'itérations fixé : même résultat sur toute machine
   const items = checks(pr, R);
+  const ferme = pr.open.flatMap((ps,s) => ps.map((v,p) => !v ? [s,p] : null).filter(Boolean))[0];
+  const faux = { assign: new Map([[ferme.join("|"), [pr.docs[0]]]]) };
+  if (!checks(pr, faux).some((x) => x[1].includes("poste fermé"))) throw new Error("Poste fermé non détecté");
+  const Pabs = readParams(await readXlsx(bytes.buffer));
+  Pabs.start = P.start; Pabs.end = P.start + 4;
+  Pabs.abs = Object.keys(Pabs.docs).map(ini=>({ini,d1:Pabs.start,d2:Pabs.end,halves:["M","AM"],motif:"test"}));
+  const vide = await solve(buildProblem(Pabs), 1, null, 12345, 4000);
+  if (vide.assign.size || vide.iterations) throw new Error("Planning sans médecin disponible incorrect");
   const draft = draftFromResult(pr, R);
   const xl = await exportPlanning(pr, R, items, {});
   const get = (s, code) => R.assign.get(s + "|" + pr.pIdx[code]) || [];

@@ -99,17 +99,17 @@ def jeton_vapid(endpoint, cle_privee, sujet, maintenant=None):
 
 def envoyer(abonnement, charge, cle_privee, sujet, ouvrir=urllib.request.urlopen):
     """Envoie une notification. Renvoie le code HTTP (201 = reçu ; 404 / 410 = abonnement expiré)."""
-    corps = chiffrer(json.dumps(charge, ensure_ascii=False).encode(), abonnement["p256dh"], abonnement["auth"])
-    req = urllib.request.Request(abonnement["endpoint"], data=corps, method="POST", headers={
-        "Content-Encoding": "aes128gcm", "Content-Type": "application/octet-stream", "TTL": "86400", "Urgency": "normal",
-        "Authorization": f"vapid t={jeton_vapid(abonnement['endpoint'], cle_privee, sujet)}, k={b64u(publique_brute(cle_privee))}",
-    })
     try:
+        corps = chiffrer(json.dumps(charge, ensure_ascii=False).encode(), abonnement["p256dh"], abonnement["auth"])
+        req = urllib.request.Request(abonnement["endpoint"], data=corps, method="POST", headers={
+            "Content-Encoding": "aes128gcm", "Content-Type": "application/octet-stream", "TTL": "86400", "Urgency": "normal",
+            "Authorization": f"vapid t={jeton_vapid(abonnement['endpoint'], cle_privee, sujet)}, k={b64u(publique_brute(cle_privee))}",
+        })
         with ouvrir(req, timeout=20) as r:
             return r.status
     except urllib.error.HTTPError as e:
         return e.code
-    except Exception:            # réseau : on réessaiera à l'heure suivante
+    except Exception:            # échec isolé de cet abonnement
         return 0
 
 
@@ -171,7 +171,7 @@ def planifier(publie, saisie, indispos, declarations, abonnements, etat, mainten
             faits[k] = maintenant_ms
             if premier or (j == RAPPELS[0] and reste <= RAPPELS[1]):   # rappel dépassé : on n'envoie que le plus récent
                 continue
-            avec = {str(x.get("ini", "")).upper() for x in indispos if x.get("d2", 0) >= c["du"] and x.get("d1", 0) <= c["au"]}
+            avec = {str(x.get("ini", "")).upper() for x in indispos if x.get("statut") != "refusee" and x.get("d2", 0) >= c["du"] and x.get("d1", 0) <= c["au"]}
             aucune = {str(x.get("ini", "")).upper() for x in declarations if (x.get("aucune") or {}).get(cle)}
             quand = "ce soir" if reste <= 0 else "demain soir" if reste == 1 else f"le {fmt_jour(c['limite'])}"
             charge = {"title": "Absences à déclarer",
@@ -286,6 +286,34 @@ def sujet_vapid():
     return "https://github.com/"
 
 
+def envoyer_file(envois, etat, abonnements, maintenant, envoyer_un):
+    """Réessais bornés par appareil, sans renvoyer les succès connus.
+    Une panne entre l'envoi et la sauvegarde de l'état reste un cas au-moins-une-fois.
+    """
+    if not 8 <= heure_paris(maintenant).hour < 20:
+        return etat.get("aReessayer", []), 0, [], 0
+    par_id = {a["_id"]: a for a in abonnements}
+    file = {}
+    for q in etat.get("aReessayer", []):
+        if q["id"] in par_id and q.get("ini") == par_id[q["id"]].get("ini", "") and q["expire"] > maintenant and q["essais"] < 3:
+            file[(q["id"], q["charge"]["tag"])] = q
+    for a, charge in envois:
+        # Une nouvelle notification du même type remplace l'ancienne en attente.
+        file[(a["_id"], charge["tag"])] = {"id": a["_id"], "ini": a.get("ini", ""), "charge": charge, "expire": maintenant + 24*3600000, "essais": 0}
+    suite, expires, ok, echecs = [], [], 0, 0
+    for q in file.values():
+        if q["id"] in expires: continue
+        code = envoyer_un(par_id[q["id"]], q["charge"])
+        if code in (200, 201, 202): ok += 1
+        elif code in (404, 410): expires.append(q["id"])
+        else:
+            echecs += 1
+            q = {**q, "essais": q["essais"] + 1}
+            if (code == 0 or code == 429 or 500 <= code < 600) and q["essais"] < 3:
+                suite.append(q)
+    return [q for q in suite if q["id"] not in expires], ok, expires, echecs
+
+
 def main():
     cle = os.environ.get("FIREBASE_CLE", "").strip()
     if "--cle-publique" in sys.argv:
@@ -319,17 +347,13 @@ def main():
                               fs.coll("declarations"), abonnements, etat, int(time.time() * 1000), admins,
                               fs.doc(f"{esp}/config/sauvegarde") or {})
     prive, sujet = cle_vapid(cle), sujet_vapid()
-    ok = expires = echecs = 0
-    for a, charge in envois:
-        code_http = envoyer(a, charge, prive, sujet)
-        if code_http in (200, 201, 202):
-            ok += 1
-        elif code_http in (404, 410):
-            expires += 1
-            fs.supprimer(f"abonnements/{a['_id']}")
-        else:
-            echecs += 1
-            print(f"::warning::Notification refusée ({code_http}) pour {a.get('ini', '?')}.")
+    attente, ok, expirations, echecs = envoyer_file(envois, etat, abonnements, int(time.time()*1000),
+        lambda a, charge: envoyer(a, charge, prive, sujet))
+    for ident in expirations:
+        fs.supprimer(f"abonnements/{ident}")
+    expires = len(expirations)
+    if attente or "aReessayer" in etat:
+        etat2["aReessayer"] = attente
     if etat2 != etat:
         fs.ecrire(f"{esp}/config/notifications", etat2)
     print(f"::notice::Notifications : {len(abonnements)} téléphone(s) abonné(s), {ok} envoyée(s)"

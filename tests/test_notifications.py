@@ -74,6 +74,8 @@ B.ok(json.loads(dechiffrer(reçu["data"], ua_priv, auth)) == {"title": "T", "bod
 def expire(req, timeout=0):
     raise urllib.error.HTTPError(req.full_url, 410, "Gone", {}, None)
 B.ok(N.envoyer(abo, {"title": "T"}, k1, "x", ouvrir=expire) == 410, "envoi : abonnement expiré détecté (410)")
+B.ok(N.envoyer({**abo, "p256dh": "invalide"}, {"title": "T"}, k1, "x", ouvrir=ouvrir) == 0,
+     "abonnement corrompu : ne fait pas échouer les autres envois")
 
 # 4. que faut-il envoyer ?
 paris = ZoneInfo("Europe/Paris")
@@ -110,6 +112,8 @@ B.ok([a["ini"] for a, _ in env] == ["DB"] and env[0][1]["title"] == "Votre plann
 rep2 = {**rep, "publication": {**rep["publication"], "nouveauxJours": 20}}
 env, _ = N.planifier(rep2, saisie, indispos, decl, abos, dict(etat), ms(2026, 10, 11, 10))
 B.ok(sorted((a["ini"], c["tag"]) for a, c in env) == [("DA", "publication"), ("DB", "modification"), ("DC", "publication")], "nouveau mois + modifications : chacun reçoit un seul message adapté")
+env, _ = N.planifier({**pub, "publieLe": 2000}, saisie, [{**indispos[0], "statut": "refusee"}], decl, abos, dict(etat), ms(2026, 10, 17, 9))
+B.ok({a["ini"] for a, _ in env if a["ini"] in ("DA", "DC")} == {"DA", "DC"}, "J-3 : une absence refusée ne vaut pas déclaration")
 env, etat = N.planifier({**pub, "publieLe": 2000}, saisie, indispos, decl, abos, etat, ms(2026, 10, 17, 9))
 B.ok([a["ini"] for a, _ in env] == ["DC"] and "le 20/10" in env[0][1]["body"], "J-3 : seul le médecin sans déclaration est relancé")
 env, etat = N.planifier({**pub, "publieLe": 2000}, saisie, indispos, decl, abos, etat, ms(2026, 10, 17, 15))

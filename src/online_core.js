@@ -65,6 +65,28 @@ function assignFromDraft(pr, draft) {
   return assign;
 }
 
+// Export équipe depuis les données déjà publiées, sans le classeur de paramètres.
+async function exportPlanningSnapshot(draft, du = draft.start, au = draft.end) {
+  const days = draft.jours.filter(d => d >= du && d <= au);
+  const docs = Object.keys(perDoctor(draft));
+  const postes = draft.ordre, pIdx = Object.fromEntries(postes.map((c,i)=>[c,i]));
+  const pTT = postes.map(c=>c.endsWith(TT_SUFFIX) && pIdx[c.slice(0,-TT_SUFFIX.length)] !== undefined);
+  const pBase = postes.map((c,i)=>pTT[i] ? pIdx[c.slice(0,-TT_SUFFIX.length)] : i);
+  const po = postes.map((c,i)=>({...draft.postes[c],tt:pTT[i]}));
+  const P = {start:du,end:au,siteList:draft.sites,mainSite:draft.mainSite,
+    postes:Object.fromEntries(postes.map((c,i)=>[c,po[i]])),docs:Object.fromEntries(docs.map(i=>[i,{}]))};
+  const slots = days.flatMap(d=>HALVES.map(h=>({d,h})));
+  const weeks = [...new Set(days.map(mondayOf))];
+  const weekType = new Map((draft.semaines||[]).map(w=>[w.lundi,w.type]));
+  const daysOfWeek = weeks.map(w=>days.flatMap((d,i)=>mondayOf(d)===w?[i]:[]));
+  const slotsOfDay = days.map((_,i)=>[i*2,i*2+1]);
+  const open = slots.map(sl=>postes.map(c=>caseOuverte(draft,sl.d,sl.h,c)));
+  const status = docs.map(ini=>slots.map(sl=>draft.statuts?.[ini]?.[`${sl.d}_${sl.h}`]||""));
+  const notes = new Map(days.map(d=>[d,notesDuJour(draft,d)]).filter(([,n])=>n.length));
+  const pr={P,slots,docs,postes,po,weeks,days,pIdx,pTT,pBase,weekType,daysOfWeek,slotsOfDay,open,status,notes};
+  return exportPlanning(pr,{assign:assignFromDraft(pr,draft),iterations:0},[],{equipe:true});
+}
+
 function eventsFromDraft(draft, onlyIni) {
   const ev = new Map();
   for (const [k, v] of Object.entries(draft.cases)) {
@@ -254,6 +276,18 @@ async function firebaseStore(cfg, opts = {}) {
     set: (path, data) => wrap(() => F.setDoc(F.doc(fs, path), data)),
     add: (coll, data) => wrap(async () => (await F.addDoc(F.collection(fs, coll), data)).id),
     del: (path) => wrap(() => F.deleteDoc(F.doc(fs, path))),
+    atomic: (writes, expected = []) => wrap(async () => {
+      const apply = (tx) => writes.forEach((w) => w.data === null ? tx.delete(F.doc(fs, w.path)) : tx.set(F.doc(fs, w.path), w.data));
+      if (!expected.length) { const batch = F.writeBatch(fs); apply(batch); return batch.commit(); }
+      return F.runTransaction(fs, async (tx) => {
+        for (const e of expected) {
+          const snap = await tx.get(F.doc(fs, e.path));
+          const value = snap.exists() ? (snap.data()[e.field] ?? null) : null;
+          if (value !== e.value) throw new StoreError("conflict", "Une autre modification a été enregistrée. Rechargez et vérifiez le planning avant de recommencer.");
+        }
+        apply(tx);
+      });
+    }),
     watchDoc: (path, cb, err) => F.onSnapshot(F.doc(fs, path), (s) => cb(s.exists() ? s.data() : null), (e) => err && err(frenchError(e))),
     watchColl: (coll, cb, err) => F.onSnapshot(F.collection(fs, coll),
       (qs) => cb(qs.docs.map((d) => ({ id: d.id, ...d.data() }))), (e) => err && err(frenchError(e))),
@@ -294,6 +328,16 @@ function demoStore() {
       mem[coll + "/" + id] = clone(data); save(); notify(); return id;
     },
     del: async (path) => { needAdmin(path); delete mem[path]; save(); notify(); },
+    atomic: async (writes, expected = []) => {
+      // Relecture du stockage avant comparaison (deux onglets de démonstration).
+      try { mem = JSON.parse(localStorage.getItem(KEY) || "{}"); } catch (e) {}
+      for (const e of expected) if ((mem[e.path]?.[e.field] ?? null) !== e.value)
+        throw new StoreError("conflict", "Une autre modification a été enregistrée. Rechargez et vérifiez le planning.");
+      for (const w of writes) needAdmin(w.path);
+      const next = { ...mem };
+      for (const w of writes) if (w.data === null) delete next[w.path]; else next[w.path] = clone(w.data);
+      mem = next; save(); notify();
+    },
     watchDoc: (path, cb) => { const l = () => cb(clone(mem[path])); listeners.add(l); setTimeout(l, 0); return () => listeners.delete(l); },
     watchColl: (coll, cb) => { const l = () => cb(collOf(coll)); listeners.add(l); setTimeout(l, 0); return () => listeners.delete(l); },
     signIn: async (email, pw) => {
@@ -304,6 +348,22 @@ function demoStore() {
     onAuth: (cb) => { authL.add(cb); setTimeout(() => cb(user), 0); return () => authL.delete(cb); },
     reset: () => { mem = {}; save(); notify(); },
   };
+}
+
+// Projection de lecture : aucune copie du classeur, des motifs, des préférences ou des compétences.
+function projectionParametres(P, majLe) {
+  return {version: 1, majLe, medecins: Object.keys(P.docs), refA: P.refA,
+    feries: [...P.feries].map(([d,nom]) => ({d,nom})), astreintes: (P.astreintes || []).map(a => ({d: a.d, ini: a.ini})), binome: P.binome || []};
+}
+function projectionMedecin(doc) {
+  return {quotite: doc.quotite, offA: [...doc.offA], offB: [...doc.offB]};
+}
+function projectionConges(cfg, ini) {
+  const annees = {};
+  if (cfg?.visibleMedecins) for (const [an, d] of Object.entries(cfg.annees || {})) {
+    if (d[ini]) annees[an] = {[ini]: d[ini]};
+  }
+  return {visibleMedecins: !!cfg?.visibleMedecins, defauts: cfg?.visibleMedecins ? (cfg.defauts || {}) : {}, annees};
 }
 
 // ================================================================ Règles de sécurité Firestore
@@ -357,8 +417,24 @@ service cloud.firestore {
     function auteur(code, ini) { return membre() ? ini == moi().ini : codeSeul(code); }
 
     match /espaces/{code}/{document=**} {
+      allow read, write: if equipe(code) && admin();
+    }
+    function priveV2(code) { return exists(acces(code)) && get(acces(code)).data.get('confidentialiteV2', false) == true; }
+    match /espaces/{code}/config/{doc} {
+      allow read: if lecteur(code) && (doc in ['saisie', 'astreintes', 'acces', 'parametresEquipe']
+        || (!priveV2(code) && doc in ['parametres', 'conges']));
+    }
+    match /espaces/{code}/parametresMedecins/{ini} {
+      allow read: if equipe(code) && membre() && moi().ini == ini;
+    }
+    match /espaces/{code}/congesMedecins/{ini} {
+      allow read: if equipe(code) && membre() && moi().ini == ini;
+    }
+    match /espaces/{code}/planning/{doc} {
+      allow read: if lecteur(code) && doc in ['publie', 'rcp'];
+    }
+    match /espaces/{code}/indispos/{id} {
       allow read: if lecteur(code);
-      allow write: if equipe(code) && admin();
     }
 
     // Indisponibilités : chacun les siennes, format contrôlé, période ouverte.
@@ -388,6 +464,7 @@ service cloud.firestore {
     function astrCfg(code) { return /databases/$(database)/documents/espaces/$(code)/config/astreintes; }
     function astrOuverte(code) { return exists(astrCfg(code)) && request.time.toMillis() <= get(astrCfg(code)).data.finMs; }
     match /espaces/{code}/astrIndispo/{ini} {
+      allow read: if lecteur(code) && auteur(code, ini);
       allow write: if equipe(code) && (admin() || (auteur(code, ini) && astrOuverte(code)
         && request.resource.data.keys().hasOnly(['ini', 'jours', 'majLe'])
         && request.resource.data.ini == ini
@@ -398,9 +475,21 @@ service cloud.firestore {
     match /motifs/{id} {
       allow read, delete: if admin() || (request.auth != null && resource.data.uid == request.auth.uid);
       allow create, update: if admin() || (request.auth != null && membre()
+        && (resource == null || resource.data.uid == request.auth.uid)
+        && getAfter(/databases/$(database)/documents/espaces/${teamCode}/indispos/$(id)).data.ini == moi().ini
         && request.resource.data.keys().hasOnly(['ini', 'uid', 'motif'])
         && request.resource.data.uid == request.auth.uid && request.resource.data.ini == moi().ini
         && request.resource.data.motif is string && request.resource.data.motif.size() <= 100);
+    }
+
+    // Jeton par compte : lisible par son propriétaire uniquement, révocation par suppression.
+    match /calendriersPrives/{uid} {
+      allow get: if membre() && request.auth.uid == uid;
+      allow delete: if admin() || (membre() && request.auth.uid == uid);
+      allow create, update: if membre() && request.auth.uid == uid
+        && request.resource.data.keys().hasOnly(['token', 'ini', 'espace'])
+        && request.resource.data.token is string && request.resource.data.token.matches('^[a-f0-9]{64}$')
+        && request.resource.data.ini == moi().ini && request.resource.data.espace == moi().espace;
     }
 
     // Journal des modifications : lu et écrit par les administrateurs, jamais modifié ; effacé après 400 jours.

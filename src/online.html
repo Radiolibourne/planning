@@ -1218,6 +1218,7 @@ ul.demacc .b { font-size: 14px; }
       <div class="admoutils" id="admOutils" hidden></div>
       <div class="card" id="accueilCard">
         <div class="row acchead"><h2 style="margin:0" id="accTitre">Préparer le mois prochain</h2><span class="accprog" id="accProg"></span></div>
+        <div class="row"><button class="b" type="button" id="confidentialiteBtn" hidden>Activer la confidentialité renforcée</button></div>
         <div class="msg" id="accMsg" role="status"></div>
         <ol class="etapes" id="accEtapes"></ol>
         <div class="raccourcis" id="accRacc"></div>
@@ -1887,7 +1888,7 @@ function watchAdminCollections() {
 
 function leaveSpace() {
   S.unsub.forEach((f) => f()); S.unsub = []; S.precWatch = false; S.precedent = null;
-  S.code = null; S.params = S.P = S.published = S.saisie = S.rcp = S.astrCfg = S.offtrav = null; S.astrInd = []; S.indispos = []; paramsSig = "";
+  S.code = null; S.params = S.P = S.published = S.saisie = S.rcp = S.astrCfg = S.offtrav = null; S.astrInd = []; S.indispos = []; S.conges = S.rcpCfg = S.sauvegarde = S.acces = null; S.motifs = {}; motifsDemandes.clear(); paramsSig = "";
 }
 
 function forgetCode(message) {
@@ -1932,15 +1933,43 @@ async function enter(code, silent) {
       else forgetCode(S.auth ? "Accès refusé à cet espace." : "Accès refusé : code d'équipe changé, ou accès par code désactivé (créez un compte).");
     }
   };
-  S.unsub.push(S.store.watchDoc(PATHS.params(), (d) => { S.params = d; parseParams(); updateHeader(); render(); }, onErr));
+  let modePrive = false;
+  if (S.store.mode === "firebase" && !S.admin && S.membre) {
+    try { S.acces = await S.store.get(PATHS.acces()); modePrive = !!S.acces?.confidentialiteV2; } catch (e) {}
+  }
+  if (modePrive) {
+    let equipe = null, perso = null;
+    const appliquer = () => {
+      if (!equipe) return;
+      const docs = Object.fromEntries(equipe.medecins.map(i => [i, {offA:new Set(), offB:new Set()}]));
+      if (perso && docs[S.membre.ini]) docs[S.membre.ini] = {...perso, offA:new Set(perso.offA), offB:new Set(perso.offB)};
+      S.P = {...equipe, docs, feries:new Map(equipe.feries.map(f=>[f.d,f.nom]))};
+      S.params = {majLe:equipe.majLe}; updateHeader(); render();
+    };
+    S.unsub.push(S.store.watchDoc(`${base()}/config/parametresEquipe`, d => {equipe=d; appliquer();}, onErr));
+    if (S.membre.ini) {
+      S.unsub.push(S.store.watchDoc(`${base()}/parametresMedecins/${S.membre.ini}`, d => {perso=d; appliquer();}, () => {}));
+      S.unsub.push(S.store.watchDoc(`${base()}/congesMedecins/${S.membre.ini}`, d => {S.conges=d; render();}, () => {}));
+    }
+  } else {
+    S.unsub.push(S.store.watchDoc(PATHS.params(), (d) => { S.params = d; parseParams(); updateHeader(); render(); }, async e => {
+      if (e.code === "permission-denied" && S.membre && !S.admin) {
+        try { if ((await S.store.get(PATHS.acces()))?.confidentialiteV2) {location.reload(); return;} } catch (_) {}
+      }
+      onErr(e);
+    }));
+    S.unsub.push(S.store.watchDoc(PATHS.conges(), (d) => { S.conges = d; render(); }, () => {}));
+  }
   S.unsub.push(S.store.watchDoc(PATHS.planning(), (d) => { S.published = d; updateHeader(); render(); }, onErr));
   S.unsub.push(S.store.watchDoc(PATHS.rcp(), (d) => { S.rcp = d; render(); }, () => {}));
-  S.unsub.push(S.store.watchDoc(PATHS.conges(), (d) => { S.conges = d; render(); }, () => {}));
-  S.unsub.push(S.store.watchDoc(PATHS.offtrav(), (d) => { S.offtrav = d; if (S.admin) { statsSig = ""; renderStats(); } }, () => {}));
-  S.unsub.push(S.store.watchDoc(PATHS.rcpGen(), (d) => { S.rcpCfg = d; if (S.admin) renderRcpGen(); }, () => {}));
-  S.unsub.push(S.store.watchDoc(PATHS.sauvegarde(), (d) => { S.sauvegarde = d; if (S.admin) renderSauvegarde(); }, () => {}));
+  if (S.admin || S.store.mode === "demo") {
+    S.unsub.push(S.store.watchDoc(PATHS.offtrav(), (d) => { S.offtrav = d; statsSig = ""; renderStats(); }, () => {}));
+    S.unsub.push(S.store.watchDoc(PATHS.rcpGen(), (d) => { S.rcpCfg = d; if (S.admin) renderRcpGen(); }, () => {}));
+    S.unsub.push(S.store.watchDoc(PATHS.sauvegarde(), (d) => { S.sauvegarde = d; if (S.admin) renderSauvegarde(); }, () => {}));
+  }
   S.unsub.push(S.store.watchDoc(PATHS.astrCfg(), (d) => { S.astrCfg = d; render(); }, () => {}));
-  S.unsub.push(S.store.watchColl(PATHS.astrInd(), (l) => { S.astrInd = l; render(); }, () => {}));
+  if (S.admin || S.store.mode === "demo" || !S.membre) S.unsub.push(S.store.watchColl(PATHS.astrInd(), (l) => { S.astrInd = l; render(); }, () => {}));
+  else if (S.membre.ini) S.unsub.push(S.store.watchDoc(`${PATHS.astrInd()}/${S.membre.ini}`, (d) => { S.astrInd = d ? [{id: S.membre.ini, ...d}] : []; render(); }, () => {}));
   S.unsub.push(S.store.watchColl(PATHS.indispos(), (list) => { S.indispos = list; updateHeader(); render(); }, onErr));
   S.unsub.push(S.store.watchDoc(PATHS.saisie(), (d) => {
     S.saisie = d; render();
@@ -1948,7 +1977,10 @@ async function enter(code, silent) {
     if (S.admin && d && (d.clotures || []).length && !Array.isArray(d.trous))
       S.store.set(PATHS.saisie(), { ...d, trous: trousSaisie(d.clotures) }).catch(() => {});
   }, onErr));
-  if (S.store.mode === "firebase") S.unsub.push(S.store.watchDoc(PATHS.acces(), (d) => { S.acces = d; render(); }, () => {}));
+  if (S.store.mode === "firebase") S.unsub.push(S.store.watchDoc(PATHS.acces(), (d) => {
+    S.acces = d; if (!S.admin && S.membre && !!d?.confidentialiteV2 !== modePrive) { location.reload(); return; }
+    render();
+  }, () => {}));
   // déclarations « aucune absence » : toutes en démonstration (et pour l'admin, via ses abonnements), la sienne sinon
   if (S.store.mode === "demo") S.unsub.push(S.store.watchColl("declarations", (l) => { S.declarations = l; render(); }, () => {}));
   else if (S.auth && S.membre && !S.admin) S.unsub.push(S.store.watchDoc(`declarations/${S.auth.uid}`, (d) => { S.declarations = d ? [d] : []; render(); }, () => {}));
@@ -2604,6 +2636,38 @@ const subCache = {};
 async function fillSubscription(ini) {
   const box = $("subBox");
   if (!box || S.store.mode !== "firebase" || !window.crypto || !crypto.subtle) return;
+  // L'URL du service est un réglage non secret, activé après recette de la Cloud Function.
+  const endpoint = S.acces?.calendrierPrive;
+  if (endpoint && S.auth && S.membre?.ini === ini) {
+    try {
+      const url = new URL(endpoint);
+      if (url.protocol !== "https:" || url.username || url.password || url.search || url.hash) throw new Error("Adresse de service invalide");
+      const path = `calendriersPrives/${S.auth.uid}`;
+      const afficher = async () => {
+        const d = await S.store.get(path);
+        if ($("subBox") !== box) return;
+        box.hidden = false;
+        const valide = d && /^[a-f0-9]{64}$/.test(d.token) && d.ini === ini && d.espace === S.code;
+        const u = new URL(url); u.searchParams.set("uid", S.auth.uid); if (valide) u.searchParams.set("t", d.token);
+        box.innerHTML = valide ? `<a class="b primary" id="subMe" href="${esc(u.href.replace(/^https:/,"webcal:"))}">S'abonner (mise à jour automatique)</a>
+          <p class="small">Lien personnel : ne le partagez pas. Retirez l'ancien abonnement iPhone après avoir ajouté celui-ci.</p>
+          <div class="row"><button class="b" id="subCopy" type="button">Copier l'adresse</button><button class="b" id="subRevoke" type="button">Révoquer ce lien</button></div>`
+          : '<button class="b primary" type="button" id="subCreate">Créer mon lien personnel</button>';
+        const creer = $("subCreate"), revoke = $("subRevoke"), cp = $("subCopy");
+        if (creer) creer.onclick = async () => {
+          try { await S.store.set(path,{token:nouvelId()+nouvelId(),ini,espace:S.code}); await afficher(); } catch(e) {setMsg(box,e.message,"err");}
+        };
+        if (revoke) revoke.onclick = async () => {
+          if (!confirm("Révoquer le lien ? L’abonnement actuel ne pourra plus se mettre à jour.")) return;
+          try {await S.store.del(path); await afficher();} catch(e) {setMsg(box,e.message,"err");}
+        };
+        if (cp) cp.onclick = async () => {try {await navigator.clipboard.writeText(u.href);cp.textContent="Adresse copiée";} catch(e) {prompt("Adresse de votre calendrier :",u.href);}};
+      };
+      await afficher();
+    } catch (e) { box.hidden=false; box.textContent="Abonnement privé indisponible. Utilisez l’import ponctuel du calendrier."; }
+    return;
+  }
+  if (endpoint) { box.hidden = false; box.textContent = "Abonnement réservé à votre compte personnel."; return; }
   const cle = S.code + "|" + ini;
   try {
     if (!subCache[cle]) {
@@ -2619,13 +2683,13 @@ async function fillSubscription(ini) {
     box.innerHTML = c.dispo ? `<a class="b primary" id="subMe" href="${c.webcal}">S'abonner (mise à jour automatique)</a>
       <details class="small" style="margin-top:10px"><summary>Abonnement : comment ça marche ?</summary>
         <ol class="steps">
-          <li><b>iPhone</b> : touchez le bouton, puis <b>S'abonner</b>. Le calendrier « Planning radio ${esc(ini)} » apparaît et se met à jour tout seul (en quelques heures au plus après une publication). Pour accélérer : Réglages → Calendrier → Comptes → Récupérer les données → Toutes les 15 minutes.</li>
+          <li><b>iPhone</b> : touchez le bouton, puis <b>S'abonner</b>. Le calendrier « Planning radio ${esc(ini)} » apparaît et se met à jour tout seul (selon la fréquence de récupération du téléphone). Pour accélérer : Réglages → Calendrier → Comptes → Récupérer les données → Toutes les 15 minutes.</li>
           <li><b>Android / Google Agenda, Outlook</b> : copiez l'adresse et ajoutez-la comme « agenda à partir d'une URL ».</li>
           <li>Cette adresse est personnelle : ne la partagez pas.</li>
         </ol>
         <div class="row" style="margin-top:6px"><button class="b" type="button" id="subCopy">Copier l'adresse</button></div>
       </details>`
-      : `<div class="banner info small" style="margin:0">L'abonnement automatique au calendrier sera disponible dans l'heure qui suit la prochaine publication du planning.</div>`;
+      : `<div class="banner info small" style="margin:0">L'abonnement automatique au calendrier est indisponible pour le moment. Utilisez l’import ponctuel en attendant la prochaine publication.</div>`;
     const cp = $("subCopy");
     if (cp) cp.onclick = async () => {
       try { await navigator.clipboard.writeText(c.https); cp.textContent = "Adresse copiée"; }
@@ -2846,7 +2910,7 @@ function renderGeneral() {
   const semHtml = htmlSemaines(pub, S.genView, "gen", S.genView.mode !== "semaine");
   const { sems } = choixSemaine(pub, S.genView);
   const week = S.genView.week;
-  $("genBody").innerHTML = `<div class="genctl"><div class="toolbar genvues">${seg}</div><div class="genexp"><button class="b mini" id="genPdf" type="button" title="PDF de la semaine"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 4v11m0 0-4-4m4 4 4-4M5 19h14"/></svg>PDF</button>${S.P ? `<button class="b mini" id="genXlsx" type="button" title="Planning complet en Excel"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 4v11m0 0-4-4m4 4 4-4M5 19h14"/></svg>Excel</button>` : ""}</div>
+  $("genBody").innerHTML = `<div class="genctl"><div class="toolbar genvues">${seg}</div><div class="genexp"><button class="b mini" id="genPdf" type="button" title="PDF de la semaine"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 4v11m0 0-4-4m4 4 4-4M5 19h14"/></svg>PDF</button>${pub ? `<button class="b mini" id="genXlsx" type="button" title="Planning complet en Excel"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 4v11m0 0-4-4m4 4 4-4M5 19h14"/></svg>Excel</button>` : ""}</div>
     <div class="toolbar semtool">${semHtml}</div></div><div class="msg" id="genMsg" role="status"></div>` + (S.genView.mode === "semaine"
       ? semaineTable(pub, week === "all" ? (sems[0] ? sems[0].lundi : resolveWeek(pub, "cur")) : week, S.me)
       : planningTable(pub, { mode: S.genView.mode, week, mois: S.genView.mois, editable: false, highlight: S.me }));
@@ -3123,7 +3187,7 @@ function genererAstrAdmin(garder) {
   setMsg(msg, "Génération…");
   setTimeout(() => {
     try {
-      const res = genererAstreintes({ du: c.du, au: c.au, participants: parts, indispo, fixes, ecart: c.ecart ?? 3, points: c.points, feries: feriesP, historique, graine: Date.now() % 100000 });
+      const res = genererAstreintes({ du: c.du, au: c.au, participants: parts, indispo, fixes, ecart: c.ecart ?? 3, points: c.points, feries: feriesP, historique, voisines: (S.P && S.P.astreintes) || [], graine: Date.now() % 100000 });
       ASTR_RES = { res, indispo, ecart: c.ecart ?? 3, historique };
       setMsg(msg, res.aPourvoir.length ? `${res.aPourvoir.length} astreinte(s) sans personne disponible : à attribuer à la main (en rouge).` : "Astreintes générées : vérifiez puis enregistrez.", res.aPourvoir.length ? "err" : "ok");
       renderAstrRes();
@@ -3182,10 +3246,16 @@ async function enregistrerAstrRes() {
 // Médecins : le planning seul. Administrateurs (onglet Statistiques) : version complète avec synthèse et contrôles.
 async function downloadPublishedXlsx(msgEl, complet = false, periode = null) {
   const pub = S.published;
-  if (!pub || !S.P) return;
+  if (!pub || (complet && !S.P?.posteOrder)) return;
   setMsg(msgEl, "Préparation du fichier…");
   try {
     const [du, au] = periode ? [Math.max(pub.start, periode[0]), Math.min(pub.end, periode[1])] : [pub.start, pub.end];
+    if (!complet) {
+      const bytes = await exportPlanningSnapshot(pub,du,au);
+      const x = ymd(du);
+      saveFile(bytes, periode ? `planning_radiologie_${toInput(du)}_au_${toInput(au)}.xlsx` : `planning_radiologie_${x.y}-${pad2(x.m)}.xlsx`, XLSX_TYPE);
+      setMsg(msgEl,""); return;
+    }
     const pr = problemFor(du, au);
     if (pub.notes) pr.notes = new Map(Object.keys(pub.notes).map((d) => [+d, notesDuJour(pub, d)]).filter(([, t]) => t.length));
     const R = { assign: assignFromDraft(pr, pub), iterations: 0 };
@@ -3330,9 +3400,10 @@ $("sauvBtn").addEventListener("click", async () => {
   setMsg(msg, "Préparation…");
   try {
     const complet = planningComplet();
-    const tout = { version: 1, faitLe: new Date().toISOString(), par: (S.auth && S.auth.email) || "",
-      publie: S.published, archives: S.archives || [], absences: S.indispos, motifs: S.motifs, saisie: S.saisie, rcp: S.rcp,
-      astreintes: { reglages: S.astrCfg, indisponibilites: S.astrInd }, comptes: S.membres || [], declarations: S.declarations || [], journal: S.journal || [] };
+    const tout = { version: 2, faitLe: new Date().toISOString(), par: (S.auth && S.auth.email) || "",
+      publie: S.published, precedent: S.precedent || null, admins: S.admins || [], archives: S.archives || [], absences: S.indispos, motifs: S.motifs, saisie: S.saisie, rcp: S.rcp,
+      astreintes: { reglages: S.astrCfg, indisponibilites: S.astrInd },
+      conges: S.conges || null, offtrav: S.offtrav || null, rcpCfg: S.rcpCfg || null, comptes: S.membres || [], declarations: S.declarations || [], journal: S.journal || [] };
     const fichiers = [{ name: "sauvegarde.json", data: JSON.stringify(tout) }];
     if (S.params && S.params.xlsx) fichiers.push({ name: S.params.nom || "parametres.xlsx", data: b64ToBytes(S.params.xlsx) });
     if (complet) fichiers.push({ name: "plannings_par_mois.xlsx", data: await planningsXlsx(complet) });
@@ -3350,6 +3421,7 @@ function congesDe(ini, an, extra = null) {
   const doc = S.P && (S.P.docs[ini] || S.P.docs[I]);
   const feries = feriesPeriode(dayFromYMD(an, 1, 1), dayFromYMD(an, 12, 31), S.P && S.P.feries);
   const liste = (st) => S.indispos.filter((x) => String(x.ini).toUpperCase() === I && st.includes(statutInd(x)))
+    .sort((a, b) => st.indexOf(statutInd(a)) - st.indexOf(statutInd(b)) || (a.creeLe || 0) - (b.creeLe || 0))
     .map((x) => ({ d1: x.d1, d2: x.d2, periode: x.periode, type: typeConge(motifDe(x)) })).filter((x) => x.type);
   const reg = (S.conges && S.conges.annees && S.conges.annees[an] && S.conges.annees[an][I]) || {};
   const droits = droitsConges(reg, doc ? doc.quotite : 1, S.conges && S.conges.defauts);
@@ -3425,7 +3497,8 @@ function renderCongesAdmin() {
         return `<tr data-ini="${esc(ini)}"><td>${esc(ini)}</td>${CONGE_TYPES.map((t) => `<td style="text-align:left">droits ${champ(t, r[t], nb(c.droits[t].droit))} report ${champ("report" + t, r["report" + t], "0")} déjà pris ${champ("aj" + t, r["aj" + t], "0")}</td>`).join("")}
           <td><button class="b primary" data-cong-ok type="button" style="min-height:32px;padding:3px 10px">OK</button> <button class="x" data-cong-annul type="button">Annuler</button></td></tr>`;
       }
-      return `<tr data-ini="${esc(ini)}"><td>${esc(ini)}</td>${CONGE_TYPES.map((t) => {
+      const conflit = c.avecAttente.conflits.length ? `<span class="small" style="color:var(--err)"> · Motifs incompatibles : à vérifier (${[...new Set(c.avecAttente.conflits.map((x) => fmtDay(x.d, false)))].join(", ")})</span>` : "";
+      return `<tr data-ini="${esc(ini)}"><td>${esc(ini)}${conflit}</td>${CONGE_TYPES.map((t) => {
         const total = c.droits[t].droit + c.droits[t].report, pris = c.pris[t] + c.droits[t].ajust, reste = total - pris;
         return `<td title="${nb(pris)} pris sur ${nb(total)}"${reste < 0 ? ' style="color:var(--err);font-weight:700"' : ""}>${nb(reste)}${c.attente[t] ? ` <span class="small muted">(−${nb(c.attente[t])})</span>` : ""}</td>`;
       }).join("")}<td><button class="x" data-cong-edit type="button">Modifier</button></td></tr>`;
@@ -3433,10 +3506,31 @@ function renderCongesAdmin() {
     <p class="small muted" style="margin:6px 0 0">Jours restants. Entre parenthèses : demandes en attente. « Déjà pris » : jours posés hors du site (avant sa mise en service).</p>`;
 }
 $("congAn").addEventListener("change", (e) => { S.congAn = +e.target.value; renderCongesAdmin(); });
+function ecrituresParametres(P, majLe) {
+  return [{path:`${base()}/config/parametresEquipe`, data:projectionParametres(P,majLe)},
+    ...Object.entries(P.docs).map(([ini,d]) => ({path:`${base()}/parametresMedecins/${ini}`, data:projectionMedecin(d)}))];
+}
+function ecrituresConges(cfg, P = S.P) {
+  return Object.keys(P?.docs || {}).map(ini => ({path:`${base()}/congesMedecins/${ini}`, data:projectionConges(cfg,ini)}));
+}
+$("confidentialiteBtn").onclick = async () => {
+  const msg = $("accMsg");
+  if (!S.admin || !S.P || !S.params || !S.params.xlsx || !needOnline(msg)) return;
+  if (!confirm("Activer la confidentialité renforcée ? Les anciens clients devront recharger l’application. Les paramètres et soldes individuels resteront disponibles à l’administration.")) return;
+  try {
+    const acces = await S.store.get(PATHS.acces()) || {}, cfg = await S.store.get(PATHS.conges()) || {};
+    await S.store.atomic([...ecrituresParametres(S.P, S.params.majLe), ...ecrituresConges(cfg),
+      {path:PATHS.acces(), data:{...acces, codeSeul:false, confidentialiteV2:true}}],
+      [{path:PATHS.params(),field:"majLe",value:S.params.majLe??null},{path:PATHS.conges(),field:"majLe",value:cfg.majLe??null}]);
+    setMsg(msg,"Confidentialité renforcée activée. Demandez aux médecins de recharger l’application.","ok");
+  } catch(e) {setMsg(msg,e.message,"err");}
+};
 async function sauverConges(maj, quoi) {
   const msg = $("congMsg");
   if (!needOnline(msg)) return false;
-  try { await S.store.set(PATHS.conges(), { ...(S.conges || {}), ...maj(JSON.parse(JSON.stringify(S.conges || {}))), majLe: Date.now() }); setMsg(msg, "Enregistré.", "ok"); journaliser("Compteurs de congés", quoi); return true; }
+  try { const data = { ...(S.conges || {}), ...maj(JSON.parse(JSON.stringify(S.conges || {}))), majLe: Date.now() };
+    const acces = await S.store.get(PATHS.acces()) || {};
+    await S.store.atomic([{path:PATHS.conges(),data}, ...(acces.confidentialiteV2 ? ecrituresConges(data) : [])], [{path:PATHS.conges(),field:"majLe",value:S.conges?.majLe??null}, ...(acces.confidentialiteV2 ? [{path:PATHS.params(),field:"majLe",value:S.params?.majLe??null}] : [])]); setMsg(msg, "Enregistré.", "ok"); journaliser("Compteurs de congés", quoi); return true; }
   catch (e) { setMsg(msg, e.message, "err"); return false; }
 }
 $("congVisible").addEventListener("change", async (e) => {
@@ -3678,6 +3772,7 @@ $("indCal").addEventListener("click", (e) => {
   renderIndCal(); majCoutDemande();
 });
 // une demande (ou une absence acceptée pour un administrateur) : contrôles, puis enregistrement ; renvoie un message d'erreur ou ""
+function nouvelId() { return Array.from(crypto.getRandomValues(new Uint8Array(16)), x => x.toString(16).padStart(2, "0")).join(""); }
 async function deposerAbsence(d1, d2, plusieurs) {
   if (d2 - d1 > 366) return "Période trop longue (un an maximum).";
   const verrou = lockReason(d1, d2, S.published, S.saisie, Date.now(), true);
@@ -3698,11 +3793,17 @@ async function deposerAbsence(d1, d2, plusieurs) {
   const motif = $("indMotif").value + (prec ? ` — ${prec}` : "");
   // un administrateur enregistre directement une absence acceptée ; un médecin envoie une demande à valider
   const data = { ini: S.me, d1, d2, periode: $("indPer").value, motif: "", creeLe: Date.now(), statut: S.admin ? "acceptee" : "attente" };
-  const id = await S.store.add(PATHS.indispos(), data);
+  // Ancien accès par code : il ne peut pas écrire de motif privé (pas d'identité).
+  if (S.store.mode === "firebase" && !S.membre && !S.admin) {
+    await S.store.add(PATHS.indispos(), data);
+    return "";
+  }
+  const id = nouvelId();
+  await S.store.atomic([{path: `${PATHS.indispos()}/${id}`, data},
+    {path: `motifs/${id}`, data: {ini: S.me, uid: (S.auth && S.auth.uid) || "demo", motif}}]);
   if (S.admin) journaliser("Absence enregistrée", `${S.me} · ${fmtDay(d1, false)}${d2 !== d1 ? " → " + fmtDay(d2, false) : ""}`);
   // le motif à part : visible de vous et des administrateurs seulement
-  try { await S.store.set(`motifs/${id}`, { ini: S.me, uid: (S.auth && S.auth.uid) || "demo", motif }); S.motifs[id] = { motif }; }
-  catch (e2) { console.warn("motif", e2); }
+  S.motifs[id] = { motif, uid: (S.auth && S.auth.uid) || "demo" };
   return "";
 }
 $("indForm").addEventListener("submit", async (e) => {
@@ -3738,7 +3839,7 @@ async function deleteIndispo(id, msgEl) {
   if (!needOnline(msgEl)) return;
   if (!x || !confirm(`Supprimer l'indisponibilité de ${x.ini} (${fmtDay(x.d1, false)}${x.d1 !== x.d2 ? " → " + fmtDay(x.d2, false) : ""}) ?`)) return;
   try {
-    await S.store.del(`${PATHS.indispos()}/${id}`); S.store.del(`motifs/${id}`).catch(() => {});
+    await S.store.atomic([{path: `${PATHS.indispos()}/${id}`, data: null}, {path: `motifs/${id}`, data: null}].filter(w => !w.path.startsWith("motifs/") || S.admin || (S.motifs[id] && S.motifs[id].uid === S.auth?.uid)));
     if (String(x.ini).toUpperCase() !== S.me) journaliser("Absence supprimée", `${x.ini} · ${fmtDay(x.d1, false)}${x.d2 !== x.d1 ? " → " + fmtDay(x.d2, false) : ""}`);
   }
   catch (e) { if (msgEl) setMsg(msgEl, e.message, "err"); }
@@ -3760,6 +3861,7 @@ function renderAdmin() {
   $("adminBody").classList.toggle("sansParams", !S.P);
   if (S.store.mode === "demo") $("loginSub").textContent = "Démonstration : saisissez n'importe quelle adresse et n'importe quel mot de passe.";
   if (!S.admin) return;
+  $("confidentialiteBtn").hidden = S.store.mode !== "firebase" || !S.P || !!S.acces?.confidentialiteV2;
   if (!S.precWatch) { S.precWatch = true; S.unsub.push(S.store.watchDoc(PATHS.precedent(), (d) => { S.precedent = d; renderDraft(); }, () => {})); }
   renderRcpAdmin();
   renderRcpGen();
@@ -4409,13 +4511,18 @@ async function decider(id, accepter, msgEl) {
 // Paramètres
 async function saveParams(bytes, nom) {
   const msg = $("paramMsg");
+  let Pnouveau;
   try {
-    readParams(await readXlsx(bytes.buffer)); // validation avant envoi
+    Pnouveau = readParams(await readXlsx(bytes.buffer)); // validation avant envoi
   } catch (e) { setMsg(msg, `Classeur refusé : ${e.message}`, "err"); return false; }
   if (!needOnline(msg)) return false;
   setMsg(msg, "Enregistrement…");
   try {
-    await S.store.set(PATHS.params(), { nom, majLe: Date.now(), par: (S.auth && S.auth.email) || "", xlsx: bytesToB64(bytes) });
+    const data = {nom, majLe: Date.now(), par: (S.auth && S.auth.email) || "", xlsx: bytesToB64(bytes)};
+    const prive = S.store.mode === "firebase" && (await S.store.get(PATHS.acces()))?.confidentialiteV2;
+    const cfg = prive ? await S.store.get(PATHS.conges()) : null;
+    await S.store.atomic([{path:PATHS.params(),data}, ...(prive ? [...ecrituresParametres(Pnouveau,data.majLe), ...ecrituresConges(cfg,Pnouveau)] : [])],
+      [{path:PATHS.params(),field:"majLe",value:S.params?.majLe??null}, ...(prive ? [{path:PATHS.conges(),field:"majLe",value:cfg?.majLe??null}] : [])]);
     setMsg(msg, "Paramètres enregistrés et partagés avec l'équipe.", "ok");
     $("gStart").value = ""; $("gEnd").value = "";
     return true;
@@ -5145,6 +5252,7 @@ function renderDraft() {
     const order = { Erreur: 0, Alerte: 1, OK: 2, Info: 3 };
     const extra = conflicts(d, S.indispos).map((c) => ["Alerte", `${c.indispo.ini} affecté pendant une indisponibilité signalée en ligne (${c.hits.map((h) => `${fmtDay(h.d, false)} ${h.h === "M" ? "matin" : "après-midi"}`).join(", ")})`]);
     const items = ctx.items.concat(extra.filter((x) => !ctx.items.some((i) => i[1] === x[1])));
+    $("dChecks").setAttribute("aria-label", `Contrôles : ${items.filter(i=>i[0]==="Erreur").length} erreurs, ${items.filter(i=>i[0]==="Alerte").length} alertes`);
     $("dChecks").innerHTML = items.slice().sort((a, b) => order[a[0]] - order[b[0]]).map(([l, t]) => `<li><span class="lvl ${l}">${l}</span><span>${esc(t)}</span></li>`).join("");
   } else {
     $("dCov").innerHTML = ""; $("dChecks").innerHTML = `<li class="muted">Paramètres indisponibles : contrôles impossibles.</li>`;
@@ -5622,8 +5730,8 @@ async function validerImprevu() {
   const ch = changementsPublies(S.published, doc);
   $("impValider").disabled = true;
   try {
-    if ($("impEnr").checked) await S.store.add(PATHS.indispos(), { ini, d1, d2, periode: per, motif: "", creeLe: Date.now(), statut: "acceptee" });
-    await ecrirePublication(doc, ch, 0, "Absence imprévue", { imprevu: ini });
+    const annexe = $("impEnr").checked ? [{path: `${PATHS.indispos()}/${nouvelId()}`, data: {ini, d1, d2, periode: per, motif: "", creeLe: Date.now(), statut: "acceptee"}}] : [];
+    await ecrirePublication(doc, ch, 0, "Absence imprévue", { imprevu: ini }, S.published?.publieLe ?? null, annexe);
     const nb = IMP.lignes.length;
     IMP = null; $("impRes").innerHTML = "";
     setMsg(msg, `Planning republié : ${nb} demi-journée(s) de ${ini} réattribuée(s). Les médecins concernés sont prévenus.`, "ok");
@@ -5788,7 +5896,7 @@ function preparerPublication() {
   const ch = changementsPublies(S.published, doc);   // cases modifiées par médecin (jours déjà publiés)
   const nouveaux = doc.jours.filter((d) => !(S.published && S.published.jours || []).includes(d)).length;
   const nErr = ctx ? ctx.items.filter((i) => i[0] === "Erreur").length : 0;
-  return { doc, ch, nouveaux, nErr };
+  return { doc, ch, nouveaux, nErr, baseVersion: S.published?.publieLe ?? null };
 }
 // lignes « mar 21/10 après-midi : Scanner → IRM 1 », par médecin
 function lignesChangements(avant, apres, ch) {
@@ -5820,20 +5928,26 @@ $("publishBtn").addEventListener("click", () => {
 $("pubAnnul").addEventListener("click", () => { $("pubOverlay").hidden = true; });
 $("pubOverlay").addEventListener("click", (e) => { if (e.target === $("pubOverlay")) $("pubOverlay").hidden = true; });
 // écrit le planning publié (version précédente gardée pour revenir en arrière), les archives et le journal
-async function ecrirePublication(doc, ch, nouveaux, action, extra = {}) {
-  if (S.published) await S.store.set(PATHS.precedent(), { ...S.published, remplaceLe: Date.now() });
-  doc = fusionnerPublies(S.published, doc, todayDay());   // les autres mois publiés restent en ligne
-  doc.publieLe = Date.now(); doc.publiePar = (S.auth && S.auth.email) || "";
-  doc.modifs = fusionnerModifs(S.published && S.published.modifs, ch, doc.publieLe, todayDay());
+async function ecrirePublication(doc, ch, nouveaux, action, extra = {}, baseVersion = S.published?.publieLe ?? null, annexe = []) {
+  const avant = S.published;
+  if ((avant?.publieLe ?? null) !== baseVersion) throw new StoreError("conflict", "Le planning a changé depuis le récapitulatif. Vérifiez-le avant de publier.");
+  doc = fusionnerPublies(avant, doc, todayDay());
+  doc.publieLe = Math.max(Date.now(), (avant?.publieLe || 0) + 1); doc.publiePar = (S.auth && S.auth.email) || "";
+  doc.modifs = fusionnerModifs(avant && avant.modifs, ch, doc.publieLe, todayDay());
   doc.publication = { le: doc.publieLe, nouveauxJours: nouveaux, modifs: ch, ...extra };
-  await S.store.set(PATHS.planning(), doc);
-  for (const cle of [...new Set(doc.jours.map(cleMois))]) {   // archive de chaque mois publié (sans limite de durée)
-    const a = extraireMois(doc, cle);
-    if (a) S.store.set(`${PATHS.archives()}/${cle}`, a).catch((e) => console.warn("archive", e));
-  }
+  await commitPublication(doc, avant, baseVersion, annexe);
   const nCh = Object.values(ch).reduce((n, l) => n + l.length, 0);
   journaliser(action, `${titreMois(doc.start, doc.end)}${nouveaux ? ` · ${nouveaux} jour(s) nouveaux` : ""}${nCh ? ` · ${nCh} demi-journée(s) modifiée(s) : ${Object.keys(ch).sort().join(", ")}` : ""}`);
   return doc;
+}
+async function commitPublication(doc, avant, baseVersion, annexe = [], expected = []) {
+  const writes = [...annexe, {path: PATHS.planning(), data: doc}];
+  if (avant) writes.push({path: PATHS.precedent(), data: {...avant, remplaceLe: doc.publieLe}});
+  for (const cle of [...new Set(doc.jours.map(cleMois))]) {
+    const a = extraireMois(doc, cle);
+    if (a) writes.push({path: `${PATHS.archives()}/${cle}`, data: a});
+  }
+  await S.store.atomic(writes, [{path: PATHS.planning(), field: "publieLe", value: baseVersion}, ...expected]);
 }
 $("pubOk").addEventListener("click", async () => {
   const msg = $("pubMsg"), prep = PUB_PREP;
@@ -5841,7 +5955,8 @@ $("pubOk").addEventListener("click", async () => {
   $("pubOverlay").hidden = true;
   setMsg(msg, "Publication…");
   try {
-    await ecrirePublication(prep.doc, prep.ch, prep.nouveaux, "Planning publié");
+    if (prep.nErr && !confirm(`${prep.nErr} erreur(s) ont été détectée(s). Confirmez la publication exceptionnelle après vérification des contrôles.`)) {setMsg(msg, ""); return;}
+    await ecrirePublication(prep.doc, prep.ch, prep.nouveaux, "Planning publié", prep.nErr ? {derogation: prep.nErr} : {}, prep.baseVersion);
     setDraft(null, ""); setMsg(msg, "");
     setMsg($("gMsg"), "Planning publié : l'équipe le voit dès maintenant.", "ok");
   } catch (e) { setMsg(msg, e.message, "err"); }
@@ -5853,12 +5968,11 @@ $("undoPub").addEventListener("click", async () => {
   try {
     const doc = JSON.parse(JSON.stringify(prec)); delete doc.remplaceLe;
     const ch = changementsPublies(S.published, doc);
-    await S.store.set(PATHS.precedent(), { ...S.published, remplaceLe: Date.now() });
-    doc.publieLe = Date.now(); doc.publiePar = (S.auth && S.auth.email) || "";
+    const avant = S.published;
+    doc.publieLe = Math.max(Date.now(), (avant.publieLe || 0) + 1); doc.publiePar = (S.auth && S.auth.email) || "";
     doc.modifs = fusionnerModifs(S.published.modifs, ch, doc.publieLe, todayDay());
     doc.publication = { le: doc.publieLe, nouveauxJours: 0, modifs: ch, retour: true };
-    await S.store.set(PATHS.planning(), doc);
-    for (const cle of [...new Set(doc.jours.map(cleMois))]) { const a = extraireMois(doc, cle); if (a) S.store.set(`${PATHS.archives()}/${cle}`, a).catch(() => {}); }
+    await commitPublication(doc, avant, avant.publieLe ?? null, [], [{path: PATHS.precedent(), field: "publieLe", value: prec.publieLe ?? null}]);
     journaliser("Retour à la publication précédente", `${Object.values(ch).reduce((n, l) => n + l.length, 0)} demi-journée(s) changent${Object.keys(ch).length ? " : " + Object.keys(ch).sort().join(", ") : ""}`);
     setMsg(msg, "Version précédente remise en ligne.", "ok");
   } catch (e) { setMsg(msg, e.message, "err"); }

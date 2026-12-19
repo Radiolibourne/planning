@@ -70,7 +70,17 @@ def valid_indispo(d):
 def peut_lire(path, uid):
     s = path.split("/")
     if s[0] == "espaces":
-        return lecteur(s[1], uid)
+        if s[1] != TEAM: return False
+        if is_admin(uid): return True
+        if not lecteur(s[1], uid): return False
+        if s[2] == "config":
+            prive = DB.get(f"espaces/{TEAM}/config/acces", {}).get("confidentialiteV2")
+            return len(s)==4 and (s[3] in ("saisie","astreintes","acces","parametresEquipe") or (not prive and s[3] in ("parametres","conges")))
+        if s[2] in ("parametresMedecins","congesMedecins"): return len(s)==4 and membre(uid) and moi(uid).get("ini")==s[3]
+        if s[2] == "planning": return len(s) == 4 and s[3] in ("publie","rcp")
+        if s[2] == "indispos": return True
+        if s[2] == "astrIndispo": return len(s) == 4 and auteur(s[3], uid)
+        return False
     if s[0] == "journal": return is_admin(uid)
     if s[0] == "motifs":
         d = DB.get(path)
@@ -97,7 +107,9 @@ def peut_ecrire(op, path, uid, data):
         return is_admin(uid) and op != "set" or (is_admin(uid) and op == "set" and set(data) <= {"quand", "qui", "action", "detail"})
     if s[0] == "motifs":
         if op == "del": return is_admin(uid) or (old is not None and old.get("uid") == uid)
-        return is_admin(uid) or (uid is not None and membre(uid) and set(data) <= {"ini", "uid", "motif"} and data.get("uid") == uid
+        return is_admin(uid) or (uid is not None and membre(uid) and (old is None or old.get("uid") == uid)
+                                 and DB.get(f"espaces/{TEAM}/indispos/{s[1]}", {}).get("ini") == moi(uid).get("ini")
+                                 and set(data) <= {"ini", "uid", "motif"} and data.get("uid") == uid
                                  and data.get("ini") == moi(uid).get("ini") and len(str(data.get("motif", ""))) <= 100)
     if s[0] == "membres": return is_admin(uid)
     if s[0] == "admins": return is_admin(uid) and uid != s[1]
@@ -116,6 +128,16 @@ def peut_ecrire(op, path, uid, data):
 def server(op, a):
     uid = a.get("uid"); p = a.get("path")
     if op == "poll": return {"v": ver[0]}
+    if op == "atomic":
+        old, v = copy.deepcopy(DB), ver[0]
+        for e in a.get("expected", []):
+            if DB.get(e["path"], {}).get(e["field"]) != e["value"]: return {"error": "conflict"}
+        for w in a["writes"]:
+            r = server("del" if w["data"] is None else "set", {"path": w["path"], "data": w["data"], "uid": uid})
+            if "error" in r:
+                DB.clear(); DB.update(old); ver[0] = v
+                return r
+        return {}
     if op == "signin":
         u = USERS.get(a["email"])
         return {"uid": u[1], "email": a["email"]} if u and u[0] == a["pw"] else {"error": "auth/invalid-credential"}
@@ -249,6 +271,20 @@ with sync_playwright() as pw:
     autre = [k for k, v in DB.items() if k.startswith("motifs/")][0]
     r2 = doc.evaluate("""async (p) => { const o = JSON.parse(await window.__fb('get', JSON.stringify({path: p, uid: 'quelquun-dautre'}))); return o.error || 'lu'; }""", autre)
     ok(r2 == "permission-denied", "serveur : motif illisible pour un collègue")
+    ok(not peut_lire(f"espaces/{TEAM}/config/offtrav",uid_da) and not peut_lire(f"espaces/{TEAM}/planning/precedent",uid_da)
+       and not peut_lire(f"espaces/{TEAM}/astrIndispo/DB",uid_da), "documents administratifs et indisponibilité d'un collègue protégés")
+    before = copy.deepcopy(DB)
+    err = server("atomic", {"uid":uid_da,"writes":[{"path":f"espaces/{TEAM}/indispos/fictif-rollback","data":{"ini":"DA","d1":numero_jour(x),"d2":numero_jour(x),"periode":"Journée","motif":"","creeLe":1,"statut":"attente"}},{"path":"motifs/fictif-rollback","data":{"ini":"DB","uid":uid_da,"motif":"test"}}]})
+    ok(err.get("error")=="permission-denied" and DB==before,"écriture atomique : demande annulée si le motif est refusé")
+
+    # Collègue validé, pas simplement un visiteur anonyme.
+    uid_autre = "FictifAutreUid0000000000"
+    DB[f"membres/{uid_autre}"] = {"ini": "DB"}
+    ok(not peut_ecrire("set", autre, uid_autre, {"ini": "DB", "uid": uid_autre, "motif": "test"}),
+       "serveur : un collègue validé ne peut remplacer le motif")
+    ok(not peut_ecrire("set", "motifs/inexistant", uid_da, {"ini": "DA", "uid": uid_da, "motif": "test"}),
+       "serveur : motif sans absence correspondante refusé")
+    DB.pop(f"membres/{uid_autre}")
     r = doc.evaluate("""async ([t, j]) => JSON.parse(await window.__fb('add', JSON.stringify({path: 'espaces/' + t + '/indispos', uid: globalThis.__uid,
         data: {ini: 'DB', d1: j, d2: j, periode: 'Journée', motif: 'test', creeLe: 1}}))).error || 'accepté'""", [TEAM, numero_jour(x)])
     ok(r == "permission-denied", "serveur : impossible de déclarer une absence au nom d'un collègue")

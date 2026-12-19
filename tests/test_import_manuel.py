@@ -168,6 +168,7 @@ with sync_playwright() as p:
     sv = json.loads(z.read("sauvegarde.json"))
     B.ok("sauvegarde.json" in noms and any(n.endswith(".xlsx") and "parametres" in n for n in noms) and feuilles[:3] == ["2026-06", "2026-11", "2026-12"] and len(sv["archives"]) >= 3,
          f"sauvegarde : données, paramètres et plannings par mois ({noms}, {feuilles})")
+    B.ok(all(k in sv for k in ("conges", "offtrav", "rcpCfg")), "sauvegarde : réglages de congés, off travaillés et RCP présents")
     pg.wait_for_function("S.sauvegarde && S.sauvegarde.derniere", timeout=8000)
     B.ok("Dernière sauvegarde le" in pg.inner_text("#sauvEtat"), "date de la dernière sauvegarde affichée")
     # off travaillés : détection, compensation dans la semaine, liste modifiable

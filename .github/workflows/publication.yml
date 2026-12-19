@@ -34,13 +34,21 @@ jobs:
       - name: Outils de test
         run: |
           pip install -r outils/requirements.txt
-          python -m playwright install --with-deps chromium
+          python -m playwright install --with-deps chromium webkit
       - name: Construction et tests
         run: python tests/lancer_tests.py
+      - name: Recette WebKit et différentes largeurs
+        run: python tests/test_webkit_mobile.py
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: "21"
+      - name: Règles Firestore sur émulateur exclusivement
+        run: bash tests/emulateur/run.sh
 
   publication:
-    needs: tests
-    if: always() && github.event_name != 'pull_request' && (needs.tests.result == 'success' || needs.tests.result == 'skipped')
+    needs: [tests, regles]
+    if: always() && github.ref == 'refs/heads/main' && github.event_name != 'pull_request' && (needs.tests.result == 'success' || needs.tests.result == 'skipped') && (needs.regles.result == 'success' || needs.regles.result == 'skipped')
     runs-on: ubuntu-latest
     concurrency:
       group: pages
@@ -55,13 +63,10 @@ jobs:
           python-version: "3.12"
       - name: Construction du site
         run: python outils/construire.py
-      - name: Calendriers d'abonnement
-        env:
-          CODE_EQUIPE: ${{ secrets.CODE_EQUIPE }}
-          FIREBASE_CLE: ${{ secrets.FIREBASE_CLE }}
+      - name: Vérifier absence de calendriers personnels dans les artefacts
         run: |
-          pip install google-auth requests
-          python outils/calendriers_abonnement.py
+          test ! -d dist/cal
+          test -z "$(find dist -type f -iname '*.ics' -print -quit)"
       - name: Clé publique des notifications
         env:
           FIREBASE_CLE: ${{ secrets.FIREBASE_CLE }}
@@ -78,7 +83,7 @@ jobs:
   # Règles de sécurité Firebase : publiées automatiquement à chaque modification validée (si les secrets existent).
   regles:
     needs: tests
-    if: github.event_name == 'push' || github.event_name == 'workflow_dispatch'
+    if: github.ref == 'refs/heads/main' && (github.event_name == 'push' || github.event_name == 'workflow_dispatch')
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
@@ -96,7 +101,8 @@ jobs:
 
   # Notifications sur les téléphones : toutes les heures, et après chaque modification (si les secrets existent).
   notifications:
-    if: github.event_name != 'pull_request'
+    needs: tests
+    if: always() && github.ref == 'refs/heads/main' && github.event_name != 'pull_request' && (needs.tests.result == 'success' || needs.tests.result == 'skipped')
     runs-on: ubuntu-latest
     concurrency:
       group: notifications
@@ -119,7 +125,7 @@ jobs:
   # Le 1er et le 15 du mois, si le dernier envoi date de plus de 25 jours, un petit fichier daté est mis à jour
   # et envoyé : le dépôt reste « actif », calendriers et notifications continuent sans intervention.
   veille:
-    if: (github.event_name == 'schedule' && github.event.schedule == '41 5 1,15 * *') || (github.event_name == 'workflow_dispatch' && inputs.veille)
+    if: github.ref == 'refs/heads/main' && ((github.event_name == 'schedule' && github.event.schedule == '41 5 1,15 * *') || (github.event_name == 'workflow_dispatch' && inputs.veille))
     runs-on: ubuntu-latest
     permissions:
       contents: write

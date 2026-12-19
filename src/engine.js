@@ -848,14 +848,17 @@ async function solve(pr, timeLimitSec, onProgress, seed = 12345, maxIter = null)
   let it = 0;
   const pick = (arr) => arr[Math.floor(rng() * arr.length)];
 
-  while (true) {
+  while (free.length) {
     const el = performance.now() - t0;
     const frac = maxIter ? it / maxIter : el / limit;
     if (frac >= 1) break;
     // plusieurs cycles de refroidissement
     const cyc = (frac * 3) % 1;
     const T = T0 * Math.pow(T1 / T0, cyc);
+    const tranche = performance.now();
     for (let k = 0; k < 4000; k++) {
+      // En mode temps réel, céder la main au navigateur même sur un téléphone lent.
+      if (maxIter == null && k && k % 128 === 0 && (performance.now() - tranche > 32 || performance.now() - t0 >= limit)) break;
       it++;
       const r = rng();
       let changes = null;
@@ -866,6 +869,7 @@ async function solve(pr, timeLimitSec, onProgress, seed = 12345, maxIter = null)
         if (p === st.a[d][s]) continue;
         changes = proposeChange(st, d, s, p, rng);
       } else if (r < 0.75) {
+        if (!openSP.length) continue;
         const i = Math.floor(rng() * openSP.length);
         const [s, p] = openSP[i];
         if (st.cnt[s][pr.pBase[p]] >= pr.po[p].need && rng() < 0.7) continue;
@@ -876,6 +880,7 @@ async function solve(pr, timeLimitSec, onProgress, seed = 12345, maxIter = null)
         changes = proposeChange(st, d, s, p, rng);
       } else {
         // journée entière sur un même site (déplacements)
+        if (!freeDays.length) continue;
         const [d, di] = pick(freeDays);
         const site = Math.floor(rng() * pr.P.siteList.length);
         changes = [];
@@ -929,6 +934,7 @@ function checks(pr, R) {
       const d = docs.indexOf(ini);
       const k = ini + "|" + s;
       seen.set(k, [...(seen.get(k) || []), p]);
+      if (!pr.open[s][p]) out.push(["Erreur", `${ini} affecté sur un poste fermé (${code}) le ${fmtDay(sl.d, false)} ${HALF_LABEL[sl.h]}`]);
       if (d < 0) { unknown.add(ini); continue; }
       if (pr.status[d][s] !== "") out.push(["Erreur", `${ini} affecté alors qu'indisponible le ${fmtDay(sl.d, false)} ${HALF_LABEL[sl.h]}`]);
       if (pr.pTT[p] && !pr.choices[d][s].includes(p) && pr.status[d][s] === "") out.push(["Erreur", `${ini} en télétravail (${po[p].base}) le ${fmtDay(sl.d, false)} ${HALF_LABEL[sl.h]} alors que ce n'est pas prévu pour ce médecin ou ce poste`]);

@@ -244,7 +244,7 @@ async function exportPlanning(pr, R, items, opts = {}) {
     const c = 4 + i;
     if (i < docs.length) {
       wm.cell(5, c, docs[i], { font: { b: true, color: "FFFFFF", sz: 10 }, fill: "2F5597", align: "center", border: "thin" });
-      wm.cell(6, c, `${Math.round(P.docs[docs[i]].quotite * 100)}%`, { font: { sz: 8, color: C.grey }, align: "center" });
+      wm.cell(6, c, Number.isFinite(P.docs[docs[i]].quotite) ? `${Math.round(P.docs[docs[i]].quotite * 100)}%` : "", { font: { sz: 8, color: C.grey }, align: "center" });
     } else {
       wm.cell(5, c, null, { fill: C.yellow, align: "center", border: "thin", font: { b: true, sz: 10 } });
       wm.cell(6, c, "nouveau", { font: { sz: 8, color: C.grey }, align: "center" });
@@ -280,6 +280,9 @@ async function exportPlanning(pr, R, items, opts = {}) {
   });
   wm.freeze = "D" + FIRST_ROW;
   wm.printRows = [4, 6]; wm.landscape = true;
+
+  // Version équipe : pas besoin de construire des feuilles privées ni de recalculer les règles.
+  if (opts.equipe) return wb.build();
 
   // ---------------------------------------------------- Synthèse
   const sy = wb.add("Synthèse");
@@ -398,11 +401,6 @@ async function exportPlanning(pr, R, items, opts = {}) {
   ];
   txt.forEach(([t, s], i) => lm.cell(i + 1, 1, t, s));
   wb.active = 1;
-  // version « équipe » : le planning seulement (ni synthèse, ni contrôles des règles, ni mode d'emploi)
-  if (opts.equipe) {
-    wb.sheets = wb.sheets.filter((s) => ["Planning par poste", "Planning par médecin", "Statuts"].includes(s.name));
-    wb.active = 0;
-  }
   return wb.build();
 }
 
