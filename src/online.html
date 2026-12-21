@@ -1222,7 +1222,7 @@ ul.demacc .b { font-size: 14px; }
         <div class="msg" id="accMsg" role="status"></div>
         <details id="interfaceAdmin"><summary>Apparence commune de l'application</summary>
           <p class="sub">Choisissez l'interface pour toute l'équipe. Chacun conserve ses couleurs et son mode clair/sombre.</p>
-          <div class="row"><label class="f">Interface<select id="interfaceChoix" disabled><option value="classique">Classique (actuelle)</option><option value="premium">Premium (nouvelle)</option></select></label>
+          <div class="row"><label class="f">Interface<select id="interfaceChoix" disabled><option value="classique">Classique (style initial)</option><option value="premium">Moderne (nouvelle)</option></select></label>
           <button class="b primary" id="interfaceEnregistrer" type="button" disabled>Appliquer à toute l'équipe</button></div>
           <div id="interfaceEtat" class="msg" role="status"></div>
         </details>
@@ -1946,13 +1946,13 @@ async function enter(code, silent) {
     if (S.code !== code) return;
     S.interfaceLue = true; S.interfaceConfig = d;
     const change = appliquerInterface(d);
-    if (change && ["general", "qui"].includes(currentTab())) render();
+    if (change && ["general", "qui", "mon"].includes(currentTab())) render();
     renderInterfaceAdmin();
   }, () => {
     if (S.code !== code) return;
     S.interfaceLue = false; S.interfaceConfig = null;
     const change = appliquerInterface(null);
-    if (change && ["general", "qui"].includes(currentTab())) render();
+    if (change && ["general", "qui", "mon"].includes(currentTab())) render();
     renderInterfaceAdmin();
   }));
   S.unsub.push(S.store.watchDoc(PATHS.planning(), (d) => { S.published = d; updateHeader(); render(); }, onErr));
@@ -2276,7 +2276,10 @@ function renderMon() {
       let body;
       if (m && a && m.code && m.code === a.code) body = line(m, "M", "AM", "Jour");
       else if (m && a && m.statut && m.statut === a.statut) body = `<div class="slot off"><span class="t">Jour</span><span class="p">${esc(STATUT_LABEL[m.statut] || m.statut)}</span>${modifie("M", "AM") ? `<span class="tag modif">modifié</span>` : ""}</div>`;
-      else body = line(m, "M", "M", "Matin") + line(a, "AM", "AM", "AM");
+      else {
+        body = line(m, "M", "M", "Matin") + line(a, "AM", "AM", "AM");
+        if (interfacePremium()) body = '<div class="pv-mon-pair">'+body+'</div>';
+      }
       // RCP du médecin ce jour-là : bandeau en tête de la journée
       const mesRcp = rcpDuJour(d).filter((x) => x.ini.includes(me));
       if (mesRcp.length) body = mesRcp.map((x) => `<div class="rcpb" title="RCP ${esc(x.service)} ${esc(x.horaire)}"><span class="rk">RCP</span>${esc(libRcp(x.service))} · ${esc(horaireRcp(x.horaire, d))}</div>`).join("") + body;
@@ -2469,14 +2472,14 @@ function renderInterfaceAdmin() {
   if (choix.dataset.actif !== mode) { choix.value = mode; choix.dataset.actif = mode; }
   choix.disabled = !S.interfaceLue || !!S.interfaceBusy;
   bouton.disabled = choix.disabled || choix.value === mode;
-  if (!S.interfaceBusy) setMsg(etat, !S.interfaceLue ? "Réglage indisponible. Interface classique par défaut." : "Interface active : " + (mode === "premium" ? "Premium" : "Classique"));
+  if (!S.interfaceBusy) setMsg(etat, !S.interfaceLue ? "Réglage indisponible. Interface classique par défaut." : "Interface active : " + (mode === "premium" ? "Moderne" : "Classique"));
 }
 $("interfaceChoix").onchange = renderInterfaceAdmin;
 $("interfaceEnregistrer").onclick = async () => {
   if (!S.admin || !S.interfaceLue || S.interfaceBusy || !S.code) return;
   const mode = $("interfaceChoix").value, code = S.code;
   if (!["classique", "premium"].includes(mode) || mode === (interfacePremium() ? "premium" : "classique")) return;
-  if (!confirm("Appliquer l’interface " + mode + " à toute l’équipe ? Aucun planning ne sera modifié.")) return;
+  if (!confirm("Appliquer l’interface " + (mode === "premium" ? "Moderne" : "Classique") + " à toute l’équipe ? Aucun planning ne sera modifié.")) return;
   S.interfaceBusy = true; renderInterfaceAdmin();
   setMsg($("interfaceEtat"), "Enregistrement…");
   try {
@@ -2884,6 +2887,69 @@ function moisRcp() {
   return liste;
 }
 
+// Présentation seule, à partir des données publiées. Aucun code métier modifié.
+function modaliteVisuelle(code, label) {
+  const t = (String(code)+" "+String(label)).normalize("NFD").replace(/[\u0300-\u036f]/g,"").toUpperCase();
+  if (/\b(SCI|SI|ARTH)\b|INTERV|ARTHRO/.test(t)) return "interv";
+  if (/IRM|\bMRI\b/.test(t)) return "irm";
+  if (/ECHO|ECH[0-9]|\bUS\b/.test(t)) return "echo";
+  if (/MAMM|\bMAM\b/.test(t)) return "mammo";
+  if (/SCAN|TDM|\bCT\b/.test(t)) return "scan";
+  return "autre";
+}
+function premiumJours(pub, week, mois) {
+  const feries=feriesPeriode(pub.start,pub.end,S.P&&S.P.feries), jours=new Set(pub.jours);
+  // Un férié travaillé reste entièrement affiché.
+  return [...new Set([...pub.jours,...[...feries.keys()].filter(d=>weekday(d)<5)])]
+    .filter(d=>week==="all"? !mois||moisDeJour(d)===mois : mondayOf(d)===week)
+    .sort((a,b)=>a-b).map(d=>({d,ferie:!jours.has(d)?feries.get(d):null}));
+}
+function premiumNotes(pub,d) {
+  const nts=notesDuJour(pub,d);
+  return {ast:nts.filter(t=>/^astreinte/i.test(t)),autres:nts.filter(t=>!/^astreinte/i.test(t))};
+}
+function premiumPostesTable(pub,week,mois,highlight,cols) {
+  const jours=premiumJours(pub,week,mois);
+  if (!jours.length||!cols.length) return '<div class="empty">Aucun jour ou poste pour cette période.</div>';
+  const cell=(d,h,c)=>{
+    if (!caseOuverte(pub,d,h,c)) return '<div class="pv-cell pv-na" aria-label="Non programmé">—</div>';
+    const occ=occupants(pub,d,h,c),need=pub.postes[c].need||1;
+    if (!occ.length) return '<div class="pv-cell pv-closed"><span>Fermé</span></div>';
+    return '<div class="pv-cell'+(occ.length<need?' pv-part':'')+'"'+(occ.length<need?' title="Effectif sous le minimum"':'')+'>'+occ.map(o=>'<span class="pv-ini'+(o.ini===highlight?' pv-own':'')+(o.tt?' pv-tt':'')+'"'+(o.tt?' title="Télétravail"':'')+'>'+esc(o.ini)+(o.tt?'*':'')+'</span>').join("")+'</div>';
+  };
+  return '<div class="pv-postes" style="--nb:'+cols.length+'"><div class="pv-post-head"><span>Période</span>'+cols.map(c=>'<span class="pv-mod pv-'+modaliteVisuelle(c,pub.postes[c].label)+'" title="'+esc(pub.postes[c].label)+'">'+esc(libelleCourt(pub.postes[c].label))+'</span>').join("")+'</div>'+jours.map(({d,ferie})=>{
+    const {ast,autres}=premiumNotes(pub,d);
+    return '<section class="pv-day'+(ferie?' pv-holiday':'')+'" aria-label="'+esc(JOURS[weekday(d)]+" "+fmtDay(d))+'"><div class="pv-day-head"><strong>'+JOURS[weekday(d)]+' '+fmtDay(d,false).slice(0,5)+'</strong>'+(ast.length?'<span class="pv-astreinte">'+ast.map(esc).join(" · ")+'</span>':'')+(ferie?'<span>'+esc(ferie)+' · Férié</span>':'')+'</div>'+(ferie?'':HALVES.map(h=>'<div class="pv-period'+(h==="AM"?' pv-pm':'')+'"><span class="pv-per">'+(h==="M"?"Matin":"AM")+'</span>'+cols.map(c=>cell(d,h,c)).join("")+'</div>').join(""))+(autres.length?'<div class="pv-day-notes">'+autres.map(esc).join(" · ")+'</div>':'')+'</section>';
+  }).join("")+'</div>';
+}
+function premiumMedecinsTable(pub,week,mois,highlight) {
+  const pd=perDoctor(pub),docs=Object.keys(pd);
+  if (docs.includes(highlight)) {docs.splice(docs.indexOf(highlight),1);docs.unshift(highlight);}
+  const jours=premiumJours(pub,week,mois);
+  if (!jours.length||!docs.length) return '<div class="empty">Aucun jour ou médecin pour cette période.</div>';
+  const semaines=[...new Set(jours.map(j=>mondayOf(j.d)))];
+  const vacation=(ini,d,h)=>{
+    const c=pd[ini][d+"_"+h], periode=h==="M"?"Matin":"Après-midi";
+    if (c&&c.code) {
+      const tele=c.code.endsWith(TT_SUFFIX),base=tele?c.code.slice(0,-TT_SUFFIX.length):c.code;
+      const p=pub.postes[c.code]||pub.postes[base],lab=p?p.label:base;
+      const court={SCAN:"Scan",SCI:"Scan I.",SI:"Salle I.",IRM1:"IRM 1",IRM2:"IRM 2",IRM3T:"IRM 3T",IRMBL:"IRM Bl",ECH1:"Écho 1",ECH2:"Écho 2",MAM:"Mammo"}[base]||base;
+      const texte=c.doublon?"DOUBLON":court+(tele?"*":"");
+      const title=periode+" : "+(c.doublon?"Doublon · ":"")+lab+" ("+base+")"+(p&&p.site?" · "+p.site:"")+(tele?" · Télétravail":"");
+      return '<span class="pv-vac pv-mod pv-'+modaliteVisuelle(base,lab)+(ini===highlight?' pv-own':'')+(c.doublon?' pv-dbl':'')+'" title="'+esc(title)+'" aria-label="'+esc(title)+'">'+esc(texte)+'</span>';
+    }
+    const label=c&&c.statut?STATUT_LABEL[c.statut]||c.statut:"Disponible";
+    const texte=c&&c.statut?({OFF:"Repos",ABS:"Absent",INDISPO:"Indispo"}[c.statut]||c.statut):"dispo";
+    return '<span class="pv-vac pv-status'+(c&&c.statut==="ABS"?' pv-abs':'')+'" title="'+esc(periode+" : "+label)+'">'+esc(texte)+'</span>';
+  };
+  return '<div class="pv-medecins">'+semaines.map(lundi=>{
+    const js=jours.filter(j=>mondayOf(j.d)===lundi);
+    const cols=["minmax(42px,.74fr)",...js.map(j=>j.ferie?"minmax(37px,.65fr)":"minmax(0,1fr)")].join(" ");
+    const notes=js.map(j=>({d:j.d,...premiumNotes(pub,j.d)})).filter(j=>j.ast.length||j.autres.length);
+    return '<section class="pv-med-week"><div class="pv-med-title"><strong>'+docs.length+' médecin'+(docs.length!==1?"s":"")+'</strong><span>Matin en haut · AM en bas</span></div>'+(semaines.length>1?'<p class="pv-week-label">Semaine du '+fmtDay(lundi)+'</p>':'')+'<div class="pv-med-grid" style="grid-template-columns:'+cols+';grid-template-rows:auto repeat('+docs.length+',auto)"><div class="pv-med-head pv-med-name">Dr</div>'+js.map(({d})=>'<div class="pv-med-head"><span>'+JC[weekday(d)]+'</span><b>'+fmtDay(d,false).slice(0,5)+'</b></div>').join("")+docs.map((ini,i)=>'<div class="pv-med-name'+(ini===highlight?' pv-my-name':'')+'" style="grid-row:'+(i+2)+';grid-column:1">'+esc(ini)+'</div>'+js.map(({d,ferie},j)=>ferie?(i===0?'<div class="pv-med-ferie" style="grid-row:2 / span '+docs.length+';grid-column:'+(j+2)+'" title="'+esc(ferie)+'"><span>Férié</span></div>':''):'<div class="pv-med-day'+(ini===highlight?' pv-my-day':'')+'" style="grid-row:'+(i+2)+';grid-column:'+(j+2)+'">'+HALVES.map(h=>vacation(ini,d,h)).join("")+'</div>').join("")).join("")+'</div>'+(notes.length?'<details class="pv-med-notes"><summary>Astreintes et notes de la semaine</summary>'+notes.map(n=>'<p><b>'+JC[weekday(n.d)]+' '+fmtDay(n.d,false)+'</b> · '+[...n.ast,...n.autres].map(esc).join(" · ")+'</p>').join("")+'</details>':'')+'</section>';
+  }).join("")+'<p class="pv-legend"><span class="pv-mod pv-scan">Scanner</span><span class="pv-mod pv-irm">IRM</span><span class="pv-mod pv-echo">Écho</span><span class="pv-mod pv-interv">Interv.</span><span class="pv-mod pv-mammo">Mammo</span><span class="pv-own">Mes postes</span><span>* Télétravail</span></p></div>';
+}
+
 function renderGeneral() {
   const pub = S.published;
   if (!pub && !rcpItems().length) { $("genTitle").textContent = "Planning général"; $("genSub").textContent = ""; $("genBody").innerHTML = `<div class="empty">Aucun planning publié pour l'instant.</div>`; return; }
@@ -2903,26 +2969,44 @@ function renderGeneral() {
     if ($("rcpMois")) $("rcpMois").onchange = (e) => { S.genView.rcpMois = +e.target.value; renderGeneral(); };
     return;
   }
-  const semHtml = htmlSemaines(pub, S.genView, "gen", S.genView.mode !== "semaine");
+  let semHtml = htmlSemaines(pub, S.genView, "gen", S.genView.mode !== "semaine");
   const { sems } = choixSemaine(pub, S.genView);
   const week = S.genView.week;
-  let colonnes, filtre = "";
+  let colonnes, filtre = "", moderne = "";
   const mode = S.genView.mode;
-  if (interfacePremium() && matchMedia("(max-width:999px)").matches && ["poste","medecin"].includes(mode)) {
-    const liste = mode === "poste" ? postesAffiches(pub) : Object.keys(perDoctor(pub));
-    const groupes = [];
-    for (let i=0; i<liste.length; i+=3) groupes.push(liste.slice(i,i+3));
-    const st = S.genView.colonnes ||= {};
-    const def = mode === "medecin" ? Math.max(0,groupes.findIndex(g=>g.includes(S.me))) : 0;
-    const sel = st[mode] === "all" ? "all" : groupes[st[mode]] ? st[mode] : String(def);
-    colonnes = sel === "all" ? undefined : groupes[sel];
-    const label = c => mode === "poste" ? libelleCourt(pub.postes[c].label) : c;
-    filtre = `<div class="premium-colonnes"><label>Colonnes affichées<select id="genColonnes">${groupes.map((g,i)=>`<option value="${i}" ${String(i)===sel?"selected":""}>${g.map(c=>esc(label(c))).join(" · ")}</option>`).join("")}<option value="all" ${sel==="all"?"selected":""}>Toutes (défilement horizontal)</option></select></label></div>`;
+  const mobile = interfacePremium() && matchMedia("(max-width:999px)").matches;
+  if (mobile) {
+    const {mois}=choixSemaine(pub,S.genView), i=sems.findIndex(w=>w.lundi===week);
+    const opt=sems.map(w=>{
+      const jours=pub.jours.filter(d=>mondayOf(d)===w.lundi);
+      return '<option value="'+w.lundi+'" '+(week===w.lundi?'selected':'')+'>'+fmtDay(jours[0],false)+' – '+fmtDay(jours[jours.length-1],false)+'</option>';
+    }).join("");
+    semHtml='<div class="pv-week-nav">'+(mois.length>1?'<select id="genMois" aria-label="Mois">'+mois.map(m=>'<option value="'+m+'" '+(m===S.genView.mois?'selected':'')+'>'+esc(libMoisNum(m))+'</option>').join("")+'</select>':'<span class="pv-month">'+esc(libMoisNum(S.genView.mois))+'</span>')+'<div class="pv-week-step"><button type="button" class="b" id="pvPrev" aria-label="Semaine précédente" '+(i<=0?'disabled':'')+'>‹</button><select id="pvWeek" aria-label="Semaine">'+(mode!=="semaine"?'<option value="all" '+(week==="all"?'selected':'')+'>Tout le mois</option>':'')+opt+'</select><button type="button" class="b" id="pvNext" aria-label="Semaine suivante" '+(i<0||i>=sems.length-1?'disabled':'')+'>›</button></div></div>';
   }
+
+  if (mobile && mode === "poste") {
+    const liste=postesAffiches(pub),sites=[...new Set(liste.map(c=>pub.postes[c].site))];
+    const site=sites.includes(S.genView.siteModerne)?S.genView.siteModerne:sites[0];
+    const groupes=[],postes=liste.filter(c=>pub.postes[c].site===site);
+    for(let i=0;i<postes.length;i+=3) groupes.push(postes.slice(i,i+3));
+    const st=S.genView.colonnes||={};
+    const sel=st.poste==="all"?"all":groupes[st.poste]?st.poste:"0";
+    colonnes=sel==="all"?undefined:groupes[sel];
+    filtre='<div class="pv-filtres"><label><select id="genSite" aria-label="Site">'+sites.map(s=>'<option value="'+esc(s)+'" '+(s===site?'selected':'')+'>'+esc(s)+'</option>').join("")+'</select></label><label><select id="genColonnes" aria-label="Postes affichés">'+groupes.map((g,i)=>'<option value="'+i+'" '+(String(i)===sel?'selected':'')+' title="'+esc(g.map(c=>pub.postes[c].label).join(" · "))+'">Postes '+(i*3+1)+'–'+(i*3+g.length)+' / '+postes.length+'</option>').join("")+'<option value="all" '+(sel==="all"?'selected':'')+'>Tous les postes (tableau)</option></select></label></div>';
+    if(colonnes) moderne=premiumPostesTable(pub,week,S.genView.mois,S.me,colonnes);
+  }
+  if(mobile&&mode==="medecin") moderne=premiumMedecinsTable(pub,week,S.genView.mois,S.me);
   $("genBody").innerHTML = `<div class="genctl"><div class="toolbar genvues">${seg}</div><div class="genexp"><button class="b mini" id="genPdf" type="button" title="PDF de la semaine"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 4v11m0 0-4-4m4 4 4-4M5 19h14"/></svg>PDF</button>${S.P ? `<button class="b mini" id="genXlsx" type="button" title="Planning complet en Excel"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 4v11m0 0-4-4m4 4 4-4M5 19h14"/></svg>Excel</button>` : ""}</div>
     <div class="toolbar semtool">${semHtml}</div></div><div class="msg" id="genMsg" role="status"></div>` + filtre + (S.genView.mode === "semaine"
       ? semaineTable(pub, week === "all" ? (sems[0] ? sems[0].lundi : resolveWeek(pub, "cur")) : week, S.me)
-      : planningTable(pub, { mode: S.genView.mode, week, mois: S.genView.mois, editable: false, highlight: S.me, colonnes }));
+      : moderne || planningTable(pub, { mode: S.genView.mode, week, mois: S.genView.mois, editable: false, highlight: S.me, colonnes }));
+  if ($("pvWeek")) {
+    $("pvWeek").onchange = e => { S.genView.week=e.target.value==="all"?"all":+e.target.value; renderGeneral(); };
+    const i=sems.findIndex(w=>w.lundi===week);
+    $("pvPrev").onclick=()=>{if(i>0){S.genView.week=sems[i-1].lundi;renderGeneral();}};
+    $("pvNext").onclick=()=>{if(i>=0&&i<sems.length-1){S.genView.week=sems[i+1].lundi;renderGeneral();}};
+  }
+  if ($("genSite")) $("genSite").onchange = e => { S.genView.siteModerne = e.target.value; S.genView.colonnes.poste = "0"; renderGeneral(); };
   if ($("genColonnes")) $("genColonnes").onchange = e => { S.genView.colonnes[mode] = e.target.value; renderGeneral(); };
   indiceDefilement($("genBody"));
   $("genBody").querySelectorAll(".seg button").forEach((b) => b.onclick = () => { S.genView.mode = b.dataset.mode; renderGeneral(); });
