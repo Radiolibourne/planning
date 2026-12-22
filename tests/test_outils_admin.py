@@ -101,9 +101,12 @@ with sync_playwright() as p:
     # une case dont chaque demi-journée du médecin a au moins deux remplaçants possibles (planning tiré au hasard)
     ini, jour = pg.evaluate("""(l1) => { const ok = (k) => { const i = splitInis(S.published.cases[k])[0], d = +k.split('_')[0];
           return casesDe(S.published, i, d, d, 'Journée').every((c) => remplacants(S.published, c.d, c.h, c.code, i).length >= 2); };
-        const ks = Object.keys(S.published.cases).filter((k) => +k.split('_')[0] >= l1 && /_(ECH1|MAM|IRM1)$/.test(k) && splitInis(S.published.cases[k]).length === 1);
-        const k = ks.find(ok) || ks[0];
+        const tous = Object.keys(S.published.cases).filter((k) => +k.split('_')[0] >= l1 && splitInis(S.published.cases[k]).length === 1);
+        const ks = tous.filter((k) => /_(ECH1|MAM|IRM1)$/.test(k));
+        window.__CHOIX = [ks.filter(ok).length, tous.filter(ok).length];
+        const k = ks.find(ok) || tous.find(ok) || ks[0];   // à défaut, n'importe quel poste
         return [splitInis(S.published.cases[k])[0], +k.split('_')[0]]; }""", J(L1))
+    print("  cases avec remplaçants (postes habituels, tous postes) :", pg.evaluate("window.__CHOIX"))
     pg.select_option("#impIni", ini); pg.fill("#impD1", (dt.date(1970, 1, 1) + dt.timedelta(days=jour)).isoformat()); pg.fill("#impD2", (dt.date(1970, 1, 1) + dt.timedelta(days=jour)).isoformat())
     pg.click("#impChercher"); pg.wait_for_selector("#impRes table.impt, #impRes p")
     n = pg.locator("#impRes select[data-imp]").count()
