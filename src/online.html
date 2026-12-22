@@ -1285,6 +1285,7 @@ ul.demacc .b { font-size: 14px; }
         <p class="sub" id="draftSub"></p>
         <p class="aide" hidden>Générez le planning d'une période : les absences acceptées (en ligne et dans le classeur) sont prises en compte. Vous pouvez aussi modifier le planning déjà publié, ou importer un planning Excel : un fichier téléchargé depuis ce site (bouton « Excel »), éventuellement retouché, ou le planning du service fait à la main (un onglet par semaine). Rien n'est visible par l'équipe avant « Publier ».</p>
         <div class="msg" id="gMsg" role="status"></div>
+        <div id="impNoms" hidden style="margin:8px 0 12px"></div>
         <div id="draftEmpty">
           <div class="planbloc" id="genCard">
             <h3>Nouveau planning</h3>
@@ -5254,17 +5255,48 @@ $("upPlanning").addEventListener("change", async (e) => {
     const classeur = await readXlsx(await f.arrayBuffer());
     const manuel = !classeur["Planning par poste"] && estPlanningManuel(classeur);
     if (manuel && !S.P) throw new Error("chargez d'abord les paramètres du service.");
-    const draft = manuel ? draftFromManuel(classeur, S.P) : draftFromPlanningXlsx(classeur, S.P);
+    const draft = manuel ? draftFromManuel(classeur, S.P, nomsGardes()) : draftFromPlanningXlsx(classeur, S.P);
     const ignores = draft.ignores || []; delete draft.ignores;
     try { const n = problemFor(draft.start, draft.end).notes; if (n && n.size && !draft.notes) draft.notes = Object.fromEntries([...n].map(([d, t]) => [String(d), t])); } catch (e) { /* notes facultatives */ }
     if (S.draft && !confirm("Un planning non publié est en cours d'édition. Le remplacer par le fichier importé ?")) return;
     setMsg(msg, "");
     setDraft(draft, `Importé de ${f.name}`);
-    setMsg($("gMsg"), `Planning importé${manuel ? " (planning du service fait à la main)" : ""} (${fmtDay(draft.start, false)} → ${fmtDay(draft.end, false)}). Vérifiez-le, puis publiez-le.${ignores.length ? ` Ignorés (non reconnus) : ${ignores.join(", ")}.` : ""}`, "ok");
+    if (manuel) {
+      const gardes = nomsGardes().filter((n) => draft.medecins.includes(n) || draft.statuts[n]);
+      S.impNoms = { draft, classeur, source: `Importé de ${f.name}`, noms: [...new Set([...gardes, ...ignores.map(cleNom)])] };
+      renderImpNoms();
+    }
+    setMsg($("gMsg"), `Planning importé${manuel ? " (planning du service fait à la main)" : ""} (${fmtDay(draft.start, false)} → ${fmtDay(draft.end, false)}). Vérifiez-le, puis publiez-le.${ignores.length ? (manuel ? " Des noms ne sont pas reconnus : choisissez ci-dessous ceux à garder." : ` Ignorés (non reconnus) : ${ignores.join(", ")}.`) : ""}`, "ok");
     $("draftCard").scrollIntoView({ behavior: "smooth", block: "start" });
   } catch (err) { console.error(err); setMsg(msg, `Fichier refusé : ${err.message}`, "err"); }
 });
 
+// Noms du fichier non reconnus : l'administrateur choisit ceux à garder (relecture du fichier) ; choix retenus sur l'appareil
+function nomsGardes() { try { const l = JSON.parse(ls.get("planning-radio-noms-gardes") || "[]"); return Array.isArray(l) ? l : []; } catch (e) { return []; } }
+function renderImpNoms() {
+  const el = $("impNoms"), im = S.impNoms;
+  if (im && im.draft !== S.draft) S.impNoms = null;
+  if (!S.impNoms || !im.noms.length) { el.hidden = true; el.innerHTML = ""; return; }
+  const g = nomsGardes();
+  el.hidden = false;
+  el.innerHTML = `<div class="small" style="margin-bottom:6px"><b>Noms non reconnus</b> : touchez ceux à garder dans le planning.</div>
+    <div class="chips pick">${im.noms.map((n) => `<button type="button" data-garder="${esc(n)}" aria-pressed="${g.includes(n)}">${g.includes(n) ? "✓" : "+"} ${esc(n)}</button>`).join("")}</div>
+    <div class="small muted" style="margin-top:6px">✓ = placé aux postes indiqués dans le fichier, et gardé aux prochains imports sur cet appareil. Les autres sont ignorés.</div>`;
+  el.querySelectorAll("[data-garder]").forEach((b) => b.addEventListener("click", () => {
+    const n = b.dataset.garder;
+    if (S.annuler.length && !confirm("Le fichier va être relu : vos retouches seront perdues. Continuer ?")) return;
+    const l = nomsGardes();
+    try {
+      const nv = l.includes(n) ? l.filter((x) => x !== n) : [...l, n];
+      const draft = draftFromManuel(im.classeur, S.P, nv); delete draft.ignores;
+      if (!draft.notes && im.draft.notes) draft.notes = im.draft.notes;
+      ls.set("planning-radio-noms-gardes", JSON.stringify(nv));
+      setDraft(draft, im.source);
+      S.impNoms = { ...im, draft }; renderImpNoms();
+      setMsg($("gMsg"), nv.includes(n) ? `${n} ajouté au planning. Vérifiez-le, puis publiez-le.` : `${n} retiré du planning.`, "ok");
+    } catch (e) { console.error(e); setMsg($("gMsg"), e.message, "err"); }
+  }));
+}
 function setDraft(draft, source) {
   S.annuler = [];
   S.draft = draft; S.draftSource = source; S.draftPr = null;
@@ -5283,6 +5315,7 @@ function draftContext() {
 }
 function renderDraft() {
   const has = !!S.draft;
+  renderImpNoms();
   $("draftBody").hidden = !has;
   $("draftEmpty").hidden = has;
   $("editPublished").disabled = !S.published;

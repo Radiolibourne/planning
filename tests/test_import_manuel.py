@@ -52,7 +52,18 @@ with sync_playwright() as p:
     pg.set_input_files("#upPlanning", f)
     pg.wait_for_function("document.querySelector('#gMsg').innerText.startsWith('Planning importé')", timeout=10000)
     msg = pg.inner_text("#gMsg")
-    B.ok("fait à la main" in msg and "INTERNE" not in msg and "RAYANN" in msg and "11)" not in msg.split("Ignorés")[-1], f"import accepté, « interne » repris, nom long inconnu signalé comme ignoré ({msg})")
+    B.ok("fait à la main" in msg and "INTERNE" not in msg and "ne sont pas reconnus" in msg, f"import accepté, « interne » repris, noms inconnus signalés ({msg})")
+    # noms non reconnus : l'administrateur choisit ceux à garder
+    irm = "(() => S.draft.cases[caseKey(%d, 'AM', 'IRM1')] || '')()" % jn(11, 2)
+    bt = pg.locator('#impNoms [data-garder="RAYANN"]')
+    B.ok(bt.count() == 1 and bt.get_attribute("aria-pressed") == "false" and pg.evaluate(irm) == "", "nom inconnu proposé, pas placé par défaut")
+    bt.click()
+    B.ok(pg.evaluate(irm) == "RAYANN" and bt.get_attribute("aria-pressed") == "true", f"nom gardé : placé à son poste ({pg.evaluate(irm)})")
+    pg.set_input_files("#upPlanning", f); pg.wait_for_function("document.querySelector('#gMsg').innerText.startsWith('Planning importé')", timeout=10000)
+    B.ok(pg.evaluate(irm) == "RAYANN" and bt.get_attribute("aria-pressed") == "true", "nom gardé retenu au prochain import")
+    pg.screenshot(path=os.path.join(SORTIE, "noms_inconnus.png"))
+    bt.click()
+    B.ok(pg.evaluate(irm) == "" and pg.evaluate("S.draft.ignores === undefined"), "nom retiré : de nouveau ignoré")
     r = pg.evaluate("""([l, j, me, ve, l2, je2]) => { const d = S.draft, c = (dd, h, k) => d.cases[caseKey(dd, h, k)] || "";
       return { start: d.start, end: d.end, ferie: d.jours.includes(me + 7),
         blm: [c(l, "M", "BL-MAM"), c(l, "AM", "BL-MAM")], blr: [c(l, "M", "BL-RE"), c(l, "AM", "BL-RE")],

@@ -497,7 +497,10 @@ const MANUEL_LIGNES = [
 function estPlanningManuel(S) {
   return Object.entries(S).some(([nom, ws]) => /^du \d+/i.test(nom.trim()) || /^semaine du/i.test(norm(ws.get(1, 1))));
 }
-function draftFromManuel(S, P) {
+// acceptes : noms non reconnus que l'administrateur a choisi de garder (interne senior, remplaçant…), placés en majuscules
+const cleNom = (t) => norm(t).normalize("NFD").replace(/[\u0300-\u036f]/g, "").toUpperCase();
+function draftFromManuel(S, P, acceptes = []) {
+  const gardes = new Set(acceptes.map(cleNom));
   const sansAcc = (v) => low(v).replace(/[^a-z0-9 :]/g, " ").replace(/\s+/g, " ").trim();
   const MOISL = MOIS.map((m) => m.normalize("NFD").replace(/[̀-ͯ]/g, ""));
   const lundiDe = (nom, ws) => {
@@ -520,6 +523,7 @@ function draftFromManuel(S, P) {
     if (/^internes?\b/.test(t)) return "INT";   // « Interne », « interne Axel »… : affiché « INT »
     const d = docs.find((x) => x.ini.toLowerCase() === t) || docs.find((x) => x.nom && sansAcc(x.nom).replace(/^dr /, "") === t);
     if (d) return d.ini;
+    if (gardes.has(cleNom(tok))) return cleNom(tok);
     if (/^[a-z]{2,4}$/.test(t) && t !== "fer") return t.toUpperCase();   // initiales inconnues des paramètres : conservées
     return null;
   };
