@@ -23,9 +23,9 @@ html #vGeneral.unique > .card > .sub { display: none; }
 .eq-per span::first-letter { text-transform: uppercase; }
 /* menus natifs du téléphone, posés par-dessus le libellé (16 px : l'iPhone ne zoome pas) */
 #vGeneral.unique .eq-per select, #vGeneral.unique .eq-tri select { position: absolute; inset: 0; width: 100%; height: 100%; min-height: 0; margin: 0; padding: 0; border: 0; opacity: 0; font-size: 16px; cursor: pointer; }
-.eq-per:focus-within, .eq-tri:focus-within { outline: 2px solid var(--accent); outline-offset: 2px; border-radius: 9px; }
+.eq-per:has(select:focus-visible), .eq-tri:has(select:focus-visible) { outline: 2px solid var(--accent); outline-offset: 2px; border-radius: 9px; }
 .eq-leg { flex: 1; min-width: 0; text-align: right; font-size: 10px; line-height: 1.2; color: var(--muted); font-weight: 600; }
-.eq-leg > span { display: block; }
+.eq-leg > span { display: block; white-space: nowrap; }
 .eq-b2 > .x { margin-left: auto; padding: 4px 2px 4px 8px; font-size: 13px; font-weight: 700; white-space: nowrap; }
 
 /* tableau */
@@ -51,6 +51,7 @@ html #vGeneral.unique > .card > .sub { display: none; }
 .eq-ast { background: var(--astr-bg); color: var(--astr); font-size: calc(var(--h) * .84); font-weight: 800; line-height: calc(var(--h) * 1.24); text-align: center; }
 .eq-l.eq-ast .n { white-space: nowrap; font-size: inherit; line-height: inherit; padding: 0 0 0 9px; border: 0; background: none; text-align: left; font-weight: 750; }
 .eq-ast .moi { background: var(--astr); color: #fff; }
+.eq-ast .long { font-size: .84em; letter-spacing: -.03em; } .eq-ast .tlong { font-size: .7em; letter-spacing: -.04em; }
 .eq-note { background: var(--evt-bg); color: var(--evt); font-size: calc(var(--h) * .76); font-weight: 650; line-height: 1.25; padding: 2px 9px; border-top: 1px solid var(--fin); overflow-wrap: anywhere; }
 .eq-c { display: flex; flex-direction: column; gap: var(--e); padding: var(--e) 1.5px; }
 .eq .fe { background: repeating-linear-gradient(135deg, var(--fin) 0 3px, transparent 3px 7px); }

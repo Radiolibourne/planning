@@ -69,7 +69,7 @@ function eqSemaine(pub, lundi, tri, jour, me) {
   const ast = cols.map(({ d, ferie }) => (ferie ? connues.get(d) || [] : eqAstreinte(pub, d)));
   const infos = cols.flatMap(({ d, ferie }) => (ferie ? [`${JC[weekday(d)]} ${eqJ(d)} : ${ferie} (férié)`] : eqNotes(pub, d).length ? [`${JC[weekday(d)]} ${eqJ(d)} : ${eqNotes(pub, d).join(", ")}`] : []));
   let corps = `<div class="eq-l eq-sh" aria-hidden="true"><div></div>${cols.map((c) => (c.ferie ? `<div class="fe"></div>` : "<div><span>matin</span><span>après-midi</span></div>")).join("")}</div>`
-    + (ast.some((x) => x.length) ? `<div class="eq-l eq-ast" role="row"><div class="n" role="rowheader">Astreinte</div>${ast.map((x) => `<div role="cell"${me && x.includes(me) ? ' class="moi"' : ""}>${x.map(esc).join(" ") || "—"}</div>`).join("")}</div>` : "")
+    + (ast.some((x) => x.length) ? `<div class="eq-l eq-ast" role="row"><div class="n" role="rowheader">Astreinte</div>${ast.map((x) => `<div role="cell" class="${me && x.includes(me) ? "moi" : ""}${eqLong(x.join(" "))}">${x.map(esc).join(" ") || "—"}</div>`).join("")}</div>` : "")
     + (tri === "poste" && infos.length ? `<div class="eq-note" role="row"><span role="cell">${infos.map(esc).join(" · ")}</span></div>` : "");
   const colonne = (f) => cols.map(({ d, ferie }) => (ferie ? '<div class="eq-c fe" role="cell"></div>' : `<div class="eq-c" role="cell">${f(d)}</div>`)).join("");
 
@@ -169,7 +169,7 @@ function renderGeneralUnique() {
     const ab = (l) => { const w = pub.semaines.find((x) => x.lundi === l); return w && w.type ? ` (semaine ${w.type})` : ""; };
     const options = mois.map((m) => `<optgroup label="${libMoisNum(m)}">${sems.filter((l) => moisDeJour(jours(l)[0]) === m).map((l) => `<option value="${l}"${!duMois && l === lundi ? " selected" : ""}>${eqPeriode(jours(l))}${ab(l)}</option>`).join("")}${tri !== "date" ? `<option value="m${m}"${duMois && m === e.mois ? " selected" : ""}>Tout ${libMoisNum(m)}</option>` : ""}</optgroup>`).join("");
     const ici = !duMois && lundi === mondayOf(ref) && (tri !== "date" || jour === ref);
-    const legende = `<span class="eq-leg">${tri !== "date" ? '<span class="petit">Matin en haut, après-midi en bas</span>' : ""}<span>* télétravail</span></span>`;
+    const legende = `<span class="eq-leg">${tri !== "date" ? '<span class="petit" aria-label="Matin en haut, après-midi en bas">↑ matin &nbsp;↓ après-midi</span>' : ""}<span>* télétravail</span></span>`;
     // retour à la date du jour (le week-end : prochain jour travaillé ; planning terminé : dernier jour)
     const retour = tri === "date" ? (ref === auj ? "Aujourd'hui" : ref > auj ? "Prochain jour" : "Dernier jour") : mondayOf(ref) === mondayOf(auj) ? "Cette semaine" : ref > auj ? "Semaine à venir" : "Dernière semaine";
     const droite = ici ? legende : `<button class="x" type="button" id="eqAuj">${retour}</button>`;
