@@ -38,6 +38,8 @@ Toutes les pages sont des **fichiers HTML uniques**, sans dépendance externe, �
 | `export.js` | Écriture XLSX avec formules et mises en forme (`exportPlanning`), calendriers .ics (`buildIcs`), lecture d'un planning retouché |
 | `online_core.js` | Format du planning publié, stockage Firebase / démonstration, règles Firestore, conflits absences ↔ planning |
 | `online.html` | Interface du site (connexion/inscription, onglets Mon planning, Général, Qui est posté, Absences, Admin, assistant de mise en ligne) |
+| `general.js`, `general.css` | Page Général en un seul tableau (Postes et Général réunis, onglet RCP) : affichage seulement, inclus dans `online.html` par `construire.py` |
+| `premium.css` | Couche de style de l'interface « Moderne » (`data-interface="premium"`, réglage `config/apparence`) |
 | `pdf.js` | Écriture PDF sans dépendance (Helvetica, accents WinAnsi) et `weekPdf` : PDF de la semaine (page par poste, page par médecin) |
 | `app.html` | Interface du générateur hors ligne |
 | `pwa/` | Application installable : `sw.js` (service worker), icônes PNG (dessinées par `outils/creer_icones.py`, commitées). Le manifeste est écrit par `construire.py` |
@@ -68,7 +70,15 @@ Onglet Absences : liste des périodes ouvertes avec l'état de ma déclaration (
 ### Excel des médecins / statistiques
 L'Excel téléchargé par les médecins (onglet Général) ne contient que le planning (`exportPlanning(..., {equipe: true})` : Planning par poste, Planning par médecin, Statuts masqué). Synthèse, contrôles des règles et couverture : réservés aux administrateurs (Admin → Statistiques, `renderStats`, bouton « Excel complet »). Choix du service : ne pas exposer les statistiques à l'équipe.
 
+### Page Général en un seul tableau (26/12/2026, demande de l'utilisateur)
+- Postes et Général étaient répétitifs (5 tableaux du même planning) : un seul tableau, `src/general.js` (`renderGeneralUnique`, `eqSemaine`, `eqJournee`), que l'on **trie par poste, par médecin ou par date** (bouton « Trier par » dans le coin du tableau, menu natif posé par-dessus). Date = un jour en grand (postes ouverts, RCP du jour, repos / absents) ; toucher un jour dans l'en-tête l'ouvre, ✕ ou second toucher revient à la semaine. Tri retenu sur l'appareil (`planning-radio-tri`). Accueil (Mon planning), Astreintes et Absences inchangés.
+- **À garder** (demandes de l'utilisateur) : onglet **RCP** bien visible en haut de la page ; boutons **PDF et Excel** toujours visibles ; **PDF inchangé** (`weekPdf`, même fichier que les anciennes pages, vérifié par le test) ; **tout sur un seul écran** : `ajusterGeneral()` choisit la plus grande hauteur de ligne `--h` pour laquelle la semaine tient au-dessus de la barre d'onglets (15 médecins et 14 postes : tient sur iPhone 12 à 16, mini compris, application installée ; léger défilement dans Safari et sur SE), sans couper un libellé.
+- Médecins absents du classeur (interne, remplaçant : `eqExterne`) : montrés seulement les semaines où ils travaillent, en fin de liste. Jour férié : colonne étroite hachurée (`premiumJours`). Effectif sous le minimum : filet orange. Ordinateur : matin et après-midi côte à côte, une seule ligne de commandes. « Tout le mois » dans la liste des semaines.
+- **Qui la voit** : `config/apparence.general` (facultatif) = `"unique"` toute l'équipe, `"ancien"` personne, absent = à l'essai, administrateurs seulement (`generalUnique`, `reglageGeneral`). Réglage : Admin → Accueil → Apparence commune → « Page Général ». Quand elle est active, l'onglet Postes disparaît et `#qui` ouvre Général (`majGeneral`). Dernier état connu dans `planning-radio-general` (pas d'ancienne page un instant à l'ouverture).
+- Tests : `tests/test_general.py` (Chromium, et WebKit s'il est installé). Les autres tests gardent les anciennes pages : `window.__GENERAL = "ancien"` (`commun.chromium`).
+
 ### Qui est posté ? / PDF de la semaine
+Anciennes pages Postes et Général : ce que voit l'équipe tant que la page en un seul tableau n'est pas activée pour elle.
 Onglet « Qui est posté » : un jour, par poste (groupé par site) ou par personne, filtre texte. Onglet Général → « PDF de la semaine » (semaine choisie, ou semaine en cours) : 2 pages A4 paysage.
 
 ### RCP et astreintes

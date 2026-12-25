@@ -1022,6 +1022,7 @@ ul.demacc .b { font-size: 14px; }
 @media (max-width: 999px) { #adminBody > .card, #adminBody .planbloc { scroll-margin-top: calc(var(--admtop, 64px) + 140px); } }
 @media (min-width: 1000px) { #adminBody > .card, #adminBody .planbloc { scroll-margin-top: 150px; } .raccourcis { grid-template-columns: repeat(4, max-content); } .racc { padding: 10px 16px; } }
 /*__PREMIUM_CSS__*/
+/*__GENERAL_CSS__*/
 </style>
 </head>
 <body>
@@ -1221,9 +1222,10 @@ ul.demacc .b { font-size: 14px; }
         <div class="row acchead"><h2 style="margin:0" id="accTitre">Préparer le mois prochain</h2><span class="accprog" id="accProg"></span></div>
         <div class="msg" id="accMsg" role="status"></div>
         <details id="interfaceAdmin"><summary>Apparence commune de l'application</summary>
-          <p class="sub">Choisissez l'interface pour toute l'équipe. Chacun conserve ses couleurs et son mode clair/sombre.</p>
-          <div class="row"><label class="f">Interface<select id="interfaceChoix" disabled><option value="classique">Classique (style initial)</option><option value="premium">Moderne (nouvelle)</option></select></label>
-          <button class="b primary" id="interfaceEnregistrer" type="button" disabled>Appliquer à toute l'équipe</button></div>
+          <p class="sub">Choisissez l'interface pour toute l'équipe. Chacun conserve ses couleurs et son mode clair/sombre.<br>La nouvelle page Général réunit Postes et Général en un seul tableau. À l'essai, seuls les administrateurs la voient.</p>
+          <div class="row"><label class="f" style="flex:1 1 260px">Interface<select id="interfaceChoix" disabled><option value="classique">Classique (style initial)</option><option value="premium">Moderne (nouvelle)</option></select></label>
+          <label class="f" style="flex:1 1 260px">Page Général<select id="generalChoix" disabled><option value="essai">Nouvelle, à l'essai (administrateurs)</option><option value="unique">Nouvelle, pour toute l'équipe</option><option value="ancien">Ancienne (Postes et Général)</option></select></label>
+          <button class="b primary" id="interfaceEnregistrer" type="button" disabled>Appliquer</button></div>
           <div id="interfaceEtat" class="msg" role="status"></div>
         </details>
         <ol class="etapes" id="accEtapes"></ol>
@@ -1770,7 +1772,7 @@ if ("serviceWorker" in navigator && (location.protocol === "https:" || location.
 
 // ------------------------------------------------------------ navigation
 const TABS = { mon: "vMon", general: "vGeneral", astreintes: "vAstr", qui: "vQui", indispos: "vIndispos", cal: "vCal", admin: "vAdmin" };
-function currentTab() { const h = location.hash.slice(1); return TABS[h] ? h : "mon"; }
+function currentTab() { const h = location.hash.slice(1); return h === "qui" && generalUnique() ? "general" : TABS[h] ? h : "mon"; }
 function show(view) {
   for (const id of ["vCode", "vAuth", "vLoading", ...Object.values(TABS)]) $(id).hidden = id !== view;
 }
@@ -1784,6 +1786,7 @@ function route() {
     return;
   }
   const t = currentTab();
+  if (t === "general" && location.hash === "#qui") history.replaceState(null, "", "#general");   // ancien onglet Postes
   $("tabs").hidden = false; $("gearBtn").hidden = false;
   if (t === "cal") $("gearBtn").setAttribute("aria-current", "page"); else $("gearBtn").removeAttribute("aria-current");
   document.querySelectorAll("#tabs a").forEach((a) => {
@@ -1947,12 +1950,14 @@ async function enter(code, silent) {
     if (S.code !== code) return;
     S.interfaceLue = true; S.interfaceConfig = d;
     const change = appliquerInterface(d);
+    majGeneral();
     if (change && ["general", "qui", "mon"].includes(currentTab())) render();
     renderInterfaceAdmin();
   }, () => {
     if (S.code !== code) return;
     S.interfaceLue = false; S.interfaceConfig = null;
     const change = appliquerInterface(null);
+    majGeneral();
     if (change && ["general", "qui", "mon"].includes(currentTab())) render();
     renderInterfaceAdmin();
   }));
@@ -2112,7 +2117,19 @@ function updateHeader() {
   $("adminBtn").textContent = S.admin ? (nAtt ? `Admin · ${nAtt}` : "Admin ✓") : "Admin";
   $("adminBtn").classList.toggle("admin", !!S.admin);
   $("tabAdmin").hidden = !S.admin && currentTab() !== "admin";
+  majGeneral();
   if (!$("whoOverlay").hidden) renderWho(); // la liste se complète si les paramètres arrivent pendant que la fenêtre est ouverte
+}
+// Page Général en un seul tableau (general.js) : l'onglet « Postes » disparaît, la page s'arrête au-dessus de la barre d'onglets
+let generalAvant = null;
+function majGeneral() {
+  const u = generalUnique(), change = generalAvant !== null && generalAvant !== u;
+  generalAvant = u;
+  $("tabs").querySelector("a[data-tab=qui]").hidden = u;
+  $("vGeneral").classList.toggle("unique", u);
+  document.querySelector("main").classList.toggle("eq-plein", u && !!S.code && currentTab() === "general");
+  if (S.interfaceLue) ls.set(EQ_PAGE_KEY, u ? "unique" : null);   // évite de voir l'ancienne page un instant à l'ouverture suivante
+  if (change && S.code && /^#(qui|general)$/.test(location.hash)) route();
 }
 function renderWho() {
   const list = doctorList();
@@ -2466,25 +2483,30 @@ function appliquerInterface(d) {
   else delete document.documentElement.dataset.interface;
   return avant !== interfacePremium();
 }
+const GENERAL_LIB = { essai: "à l'essai (administrateurs seulement)", unique: "nouvelle, pour toute l'équipe", ancien: "ancienne (Postes et Général)" };
 function renderInterfaceAdmin() {
-  const choix = $("interfaceChoix"), bouton = $("interfaceEnregistrer"), etat = $("interfaceEtat");
+  const choix = $("interfaceChoix"), page = $("generalChoix"), bouton = $("interfaceEnregistrer"), etat = $("interfaceEtat");
   if (!choix || !S.admin) return;
-  const mode = interfacePremium() ? "premium" : "classique";
+  const mode = interfacePremium() ? "premium" : "classique", gen = reglageGeneral(S.interfaceConfig);
   if (choix.dataset.actif !== mode) { choix.value = mode; choix.dataset.actif = mode; }
-  choix.disabled = !S.interfaceLue || !!S.interfaceBusy;
-  bouton.disabled = choix.disabled || choix.value === mode;
-  if (!S.interfaceBusy) setMsg(etat, !S.interfaceLue ? "Réglage indisponible. Interface classique par défaut." : "Interface active : " + (mode === "premium" ? "Moderne" : "Classique"));
+  if (page.dataset.actif !== gen) { page.value = gen; page.dataset.actif = gen; }
+  choix.disabled = page.disabled = !S.interfaceLue || !!S.interfaceBusy;
+  bouton.disabled = choix.disabled || (choix.value === mode && page.value === gen);
+  if (!S.interfaceBusy) setMsg(etat, !S.interfaceLue ? "Réglage indisponible. Interface classique par défaut." : `Interface active : ${mode === "premium" ? "Moderne" : "Classique"} · Page Général : ${GENERAL_LIB[gen]}`);
 }
-$("interfaceChoix").onchange = renderInterfaceAdmin;
+$("interfaceChoix").onchange = $("generalChoix").onchange = renderInterfaceAdmin;
 $("interfaceEnregistrer").onclick = async () => {
   if (!S.admin || !S.interfaceLue || S.interfaceBusy || !S.code) return;
-  const mode = $("interfaceChoix").value, code = S.code;
-  if (!["classique", "premium"].includes(mode) || mode === (interfacePremium() ? "premium" : "classique")) return;
-  if (!confirm("Appliquer l’interface " + (mode === "premium" ? "Moderne" : "Classique") + " à toute l’équipe ? Aucun planning ne sera modifié.")) return;
+  const mode = $("interfaceChoix").value, gen = $("generalChoix").value, code = S.code;
+  if (!["classique", "premium"].includes(mode) || !GENERAL_LIB[gen]) return;
+  const modeChange = mode !== (interfacePremium() ? "premium" : "classique"), genChange = gen !== reglageGeneral(S.interfaceConfig);
+  if (!modeChange && !genChange) return;
+  const quoi = [modeChange ? "Interface " + (mode === "premium" ? "Moderne" : "Classique") + " pour toute l'équipe." : "", genChange ? `Page Général : ${GENERAL_LIB[gen]}.` : ""].filter(Boolean).join("\n");
+  if (!confirm(quoi + "\nAucun planning ne sera modifié. Appliquer ?")) return;
   S.interfaceBusy = true; renderInterfaceAdmin();
   setMsg($("interfaceEtat"), "Enregistrement…");
   try {
-    await S.store.set(PATHS.apparence(), {version:1, interface:mode});
+    await S.store.set(PATHS.apparence(), { version: 1, interface: mode, ...(gen === "essai" ? {} : { general: gen }) });
   } catch (e) {
     if (S.code === code) { S.interfaceBusy = false; renderInterfaceAdmin(); setMsg($("interfaceEtat"), "Enregistrement impossible : " + e.message, "err"); }
     return;
@@ -2492,6 +2514,14 @@ $("interfaceEnregistrer").onclick = async () => {
   if (S.code === code) renderInterfaceAdmin();
 };
 matchMedia("(max-width:999px)").addEventListener("change", () => { if (interfacePremium() && S.code && currentTab() === "general") renderGeneral(); });
+// Nouvelle page Général : taille recalculée quand le téléphone tourne ou que la fenêtre change
+// (pas quand Safari replie ses barres pendant le défilement : la largeur ne change pas)
+let largeurAvant = innerWidth;
+window.addEventListener("resize", () => {
+  if (!GLISSER && innerWidth === largeurAvant) return;
+  largeurAvant = innerWidth;
+  if (S.code && currentTab() === "general" && generalUnique()) ajusterGeneral();
+});
 
 // ------------------------------------------------------------ Apparence (propre à cet appareil)
 const PALETTES = [["vert", "Vert", "#0e5a63", "#d9e9e7"], ["bleu", "Bleu", "#1f4e8c", "#dde7f3"], ["bordeaux", "Bordeaux", "#8c1c3a", "#f6e3e7"],
@@ -2952,6 +2982,7 @@ function premiumMedecinsTable(pub,week,mois,highlight) {
 }
 
 function renderGeneral() {
+  if (generalUnique()) return renderGeneralUnique();   // un seul tableau (general.js) ; ci-dessous : ancienne page
   const pub = S.published;
   if (!pub && !rcpItems().length) { $("genTitle").textContent = "Planning général"; $("genSub").textContent = ""; $("genBody").innerHTML = `<div class="empty">Aucun planning publié pour l'instant.</div>`; return; }
   if (!pub) S.genView.mode = "rcp";

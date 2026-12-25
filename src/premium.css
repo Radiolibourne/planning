@@ -92,6 +92,7 @@ html[data-interface="premium"] #vGeneral table.pl.sem td.jr > .dj.me {
 }
 html[data-interface="premium"] #vGeneral table.pl:not(.edit) td.me .tt,
 html[data-interface="premium"] #vGeneral table.pl.sem .dj.me .tt { color:#d5e6ff; }
+html[data-interface="premium"] #vGeneral table.pl.sem .dj.me .own-initial .tt { color:var(--premium-own); }
 html[data-interface="premium"] #vGeneral .own-initial { font-weight:inherit; }
 html[data-interface="premium"] #vGeneral .me .own-initial { display:inline-block; background:#fff;color:var(--premium-own);padding:0 2px;border-radius:3px;font-weight:900; }
 html[data-interface="premium"] #vGeneral table.pl.sem .dj.closed { background:var(--closed-bg);color:var(--closed-ink); }

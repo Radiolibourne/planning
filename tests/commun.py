@@ -74,7 +74,9 @@ def chromium(p, plis=False):
         origine = b.new_context
         def new_context(*a, **k):
             ctx = origine(*a, **k)
-            ctx.add_init_script("window.__PLIS_TOUT = true; window.__INDMODE = \"dates\";")   # sans écrire dans le stockage local (perdu par intermittence sur file://)
+            # sans écrire dans le stockage local (perdu par intermittence sur file://)
+            # __GENERAL : anciennes pages Postes et Général (la nouvelle page a son propre test, test_general.py)
+            ctx.add_init_script("window.__PLIS_TOUT = true; window.__INDMODE = \"dates\"; window.__GENERAL = \"ancien\";")
             return ctx
         b.new_context = new_context
     return b

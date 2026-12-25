@@ -22,6 +22,7 @@ etapes = [
     ("Rubriques de l'administration", [sys.executable, os.path.join(ICI, "test_rubriques.py")]),
     ("Règles du service", [sys.executable, os.path.join(ICI, "test_regles_service.py")]),
     ("Import du planning fait à la main", [sys.executable, os.path.join(ICI, "test_import_manuel.py")]),
+    ("Page Général en un seul tableau", [sys.executable, os.path.join(ICI, "test_general.py")]),
     ("RCP et astreintes", [sys.executable, os.path.join(ICI, "test_rcp.py")]),
     ("RCP en photo", [sys.executable, os.path.join(ICI, "test_rcp_photo.py")]),
     ("RCP en Excel", [sys.executable, os.path.join(ICI, "test_rcp_excel.py")]),

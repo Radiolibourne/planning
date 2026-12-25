@@ -14,6 +14,7 @@ try:
         for navigateur in (p.chromium,p.webkit):
             b=navigateur.launch()
             ctx=b.new_context(viewport={"width":390,"height":844},has_touch=True)
+            ctx.add_init_script("window.__GENERAL='ancien'")   # la nouvelle page Général a son propre test (test_general.py)
             ctx.route("**/*",lambda r:r.continue_() if r.request.url.startswith((url,"blob:","data:")) else r.abort())
             pg=ctx.new_page(); erreurs=[]
             pg.on("pageerror",lambda e:erreurs.append(str(e)))

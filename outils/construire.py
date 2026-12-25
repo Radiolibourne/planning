@@ -42,8 +42,8 @@ def bibliotheques(fichiers):
 
 
 def page_en_ligne(config, params_b64):
-    tpl = lire("online.html").replace("/*__PREMIUM_CSS__*/", lire("premium.css"), 1)
-    out = tpl.replace("/*__LIBS__*/", bibliotheques(["zip.js", "engine.js", "export.js", "online_core.js", "pdf.js", "rcp.js", "astreintes.js", "conges.js", "rcpgen.js"]), 1)
+    tpl = lire("online.html").replace("/*__PREMIUM_CSS__*/", lire("premium.css"), 1).replace("/*__GENERAL_CSS__*/", lire("general.css"), 1)
+    out = tpl.replace("/*__LIBS__*/", bibliotheques(["zip.js", "engine.js", "export.js", "online_core.js", "pdf.js", "rcp.js", "astreintes.js", "conges.js", "rcpgen.js", "general.js"]), 1)
     out = out.replace('"/*__PARAMS__*/"', json.dumps(params_b64), 1)
     if config:
         out = out.replace("window.FIREBASE_CONFIG = null;", "window.FIREBASE_CONFIG = " + json.dumps(config, ensure_ascii=False) + ";", 1)
