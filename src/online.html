@@ -10,7 +10,12 @@
 // Apparence choisie sur cet appareil : palette (bandeau + fond) et mode clair / sombre / automatique
 try { const a = JSON.parse(localStorage.getItem("planning-radio-apparence") || "{}");
   if (a.pal && a.pal !== "vert") document.documentElement.dataset.pal = a.pal;
-  if (a.mode === "light" || a.mode === "dark") document.documentElement.dataset.mode = a.mode; } catch (e) { /* réglages par défaut */ }
+  if (a.mode === "light" || a.mode === "dark") document.documentElement.dataset.mode = a.mode;
+  // dernière interface connue (Moderne ou Classique) et couleur du bandeau, reprise par la barre d'état du téléphone
+  const z = localStorage.getItem("planning-radio-partage") === "1" ? sessionStorage : localStorage;   // poste partagé : rien sur le disque
+  if (z.getItem("planning-radio-interface") === "premium") document.documentElement.dataset.interface = "premium";
+  const b = z.getItem("planning-radio-bandeau") || "";
+  if (/^#[0-9a-f]{6}$/i.test(b)) document.querySelector('meta[name="theme-color"]').content = b; } catch (e) { /* réglages par défaut */ }
 </script>
 <title>Planning radiologie</title>
 <link rel="manifest" href="manifest.webmanifest">
@@ -1913,7 +1918,8 @@ function forgetCode(message) {
 async function enter(code, silent) {
   const msg = $("codeMsg");
   setMsg(msg, silent ? "" : "Vérification…");
-  if (S.code !== code) { S.interfaceLue = false; S.interfaceConfig = null; appliquerInterface(null); }
+  // première ouverture : l'interface connue sur cet appareil reste affichée jusqu'à la lecture du réglage de l'équipe
+  if (S.code !== code) { S.interfaceLue = false; S.interfaceConfig = null; if (S.code) appliquerInterface(null); }
   S.code = code;
   // Code déjà mémorisé sur l'appareil : pas de vérification bloquante (ouverture possible hors connexion) ;
   // un code devenu invalide est détecté par les abonnements (accès refusé).
@@ -2481,7 +2487,16 @@ function appliquerInterface(d) {
   const avant = interfacePremium();
   if (d && d.version === 1 && d.interface === "premium") document.documentElement.dataset.interface = "premium";
   else delete document.documentElement.dataset.interface;
+  if (S.interfaceLue) ls.set("planning-radio-interface", interfacePremium() ? "premium" : "classique");
+  majBandeau();
   return avant !== interfacePremium();
+}
+// Barre d'état du téléphone : même couleur que le bandeau de l'application (retenue pour l'ouverture suivante)
+function majBandeau() {
+  const st = getComputedStyle(document.documentElement), c = (interfacePremium() && st.getPropertyValue("--premium-deep").trim()) || st.getPropertyValue("--head").trim() || "#0e5a63";
+  const meta = document.querySelector('meta[name="theme-color"]');
+  if (meta) meta.content = c;
+  ls.set("planning-radio-bandeau", c);
 }
 const GENERAL_LIB = { essai: "à l'essai (administrateurs seulement)", unique: "nouvelle, pour toute l'équipe", ancien: "ancienne (Postes et Général)" };
 function renderInterfaceAdmin() {
@@ -2532,8 +2547,7 @@ function appliquerApparence(a) {
   const h = document.documentElement;
   if (a.pal && a.pal !== "vert") h.dataset.pal = a.pal; else delete h.dataset.pal;
   if (a.mode === "light" || a.mode === "dark") h.dataset.mode = a.mode; else delete h.dataset.mode;
-  const meta = document.querySelector('meta[name="theme-color"]');
-  if (meta) meta.content = getComputedStyle(h).getPropertyValue("--head").trim() || "#0e5a63";
+  majBandeau();
 }
 function apparenceHtml() {
   const a = lireApparence();

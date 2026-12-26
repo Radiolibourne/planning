@@ -4,6 +4,7 @@ Page Général en un seul tableau (src/general.js) : Postes et Général réunis
 - à l'essai : administrateurs seulement ; puis toute l'équipe, ou retour aux anciennes pages (Admin → Accueil → Apparence commune) ;
 - tri par poste, par médecin ou par date (un jour en grand), retenu sur l'appareil ; onglet RCP ;
 - tout tient sur un écran d'iPhone (application installée), sans défilement ;
+- une seule taille et une seule épaisseur de texte, quels que soient la semaine et le tri ; matin et après-midi de couleurs différentes ;
 - l'export PDF est exactement celui des anciennes pages.
 Horloge de la page fixée au mercredi 6 janvier 2027. Médecins fictifs.
 """
@@ -36,13 +37,13 @@ CONTENU = """(tri) => {
     const codes = postesAffiches(pub).filter((c) => J.some((d) => HALVES.some((h) => caseOuverte(pub, d, h, c))));
     if (lignes.length !== codes.length) err.push(`${lignes.length} lignes pour ${codes.length} postes`);
     codes.forEach((c, i) => [...lignes[i].querySelectorAll('.eq-c')].forEach((cel, j) => demi(cel).forEach((b, k) => {
-      const h = HALVES[k], att = !caseOuverte(pub, J[j], h, c) ? '—' : occupants(pub, J[j], h, c).map((o) => o.ini + (o.tt ? '*' : '')).join(' ') || 'fermé';
-      const vu = b.children.length ? [...b.children].map((x) => x.textContent).join(' ') : b.textContent;
+      const h = HALVES[k], att = !caseOuverte(pub, J[j], h, c) ? '—' : occupants(pub, J[j], h, c).map((o) => eqNom(o.ini) + (o.tt ? '*' : '')).join(' ') || 'fermé';
+      const vu = b.children.length ? [...b.children].map((x) => (x.textContent.endsWith('.') ? x.title : x.textContent)).join(' ') : b.textContent;
       if (vu !== att) err.push(`${c} ${j} ${h} : ${vu} ≠ ${att}`);
     })));
   } else {
     const noms = lignes.map((l) => l.querySelector('.n').textContent);
-    if (noms.slice().sort().join() !== Object.keys(pd).sort().join()) err.push('médecins : ' + noms.join());
+    if (noms.slice().sort().join() !== Object.keys(pd).map(eqNom).sort().join()) err.push('médecins : ' + noms.join());
     lignes.forEach((l, i) => [...l.querySelectorAll('.eq-c')].forEach((cel, j) => demi(cel).forEach((b, k) => {
       const v = pd[noms[i]][`${J[j]}_${HALVES[k]}`];
       const ok = v && v.code ? b.title.includes(pub.postes[v.code].label.replace(/ \\(télétravail\\)$/, '')) && /\\*$/.test(b.textContent) === v.code.endsWith(TT_SUFFIX)
@@ -52,6 +53,10 @@ CONTENU = """(tri) => {
   }
   return err;
 }"""
+# Typographie : tailles et épaisseurs des textes du tableau, couleurs du matin et de l'après-midi
+TEXTE = """() => { const v = (q, p) => [...new Set([...document.querySelectorAll('#genBody ' + q)].map((x) => getComputedStyle(x)[p]))];
+  const q = '.eq-d, #genBody .eq-d .i, #genBody .eq-v, #genBody .eq-l .n, #genBody .eq-ast > div', c = (x) => { const e = document.querySelector('#genBody ' + x); return e && getComputedStyle(e).backgroundColor; };
+  return { taille: v(q, 'fontSize'), gras: v(q, 'fontWeight'), style: v(q, 'fontStyle'), souligne: v('.eq-d .i', 'textDecorationLine'), ma: c('.eq-d.ma:not(.f):not(.v):not(.moi)'), am: c('.eq-d.am:not(.f):not(.v):not(.moi)'), lma: c('.eq-leg i.ma'), lam: c('.eq-leg i.am') }; }"""
 ECRAN = """() => { const e = document.querySelector('#genBody .eq'), n = document.querySelector('nav.tabs').getBoundingClientRect(), r = e.getBoundingClientRect();
   const bas = n.top > innerHeight / 2 ? n.top : innerHeight;
   const coupe = [...e.querySelectorAll('.eq-v, .eq-tri b, .eq-l .n span, .eq-g .n span, .eq-b1 button, .eq-per span')].filter((x) => getComputedStyle(x).display !== 'inline' && x.scrollWidth > x.clientWidth + 1).map((x) => x.innerText);
@@ -65,7 +70,8 @@ def jouer(p, navigateur, nom):
     ctx.route("**/*", lambda r: r.continue_() if r.request.url.startswith((url, "blob:", "data:")) else r.abort())
     ctx.add_init_script(HORLOGE)
     pg = ctx.new_page(); erreurs = []
-    pg.on("pageerror", lambda e: erreurs.append(str(e)))
+    # WebKit signale au rechargement les fichiers déjà téléchargés (adresses blob:) : ce n'est pas une erreur de la page
+    pg.on("pageerror", lambda e: None if "access control checks" in str(e) else erreurs.append(str(e)))
     pg.on("dialog", lambda d: d.accept())
     ok = lambda c, t: B.ok(c, f"{nom} : {t}")
     onglets = lambda: pg.evaluate("[...document.querySelectorAll('#tabs a')].filter((a) => a.offsetParent).map((a) => a.dataset.tab)")
@@ -107,12 +113,18 @@ def jouer(p, navigateur, nom):
     ok(pg.locator("#genBody .eq-ast").inner_text().startswith("Astreinte") and "Réunion de service" in pg.inner_text("#genBody .eq-note"), "astreintes et réunions en tête du tableau")
     ok(pg.is_visible("#genPdf") and pg.is_visible("#genXlsx"), "PDF et Excel toujours visibles")
     ok(pg.evaluate("[...document.querySelectorAll('#genBody select')].every((s) => parseFloat(getComputedStyle(s).fontSize) >= 16)"), "menus : l'iPhone ne zoome pas")
+    # --- même texte partout ; matin et après-midi bien distincts
+    tx = pg.evaluate(TEXTE)
+    ok(len(tx["taille"]) == 1 and tx["gras"] == ["600"] and tx["style"] == ["normal"] and tx["souligne"] in ([], ["none"]), f"une seule taille et une seule épaisseur de texte ({tx['taille']} {tx['gras']} {tx['style']} {tx['souligne']})")
+    ok(tx["ma"] and tx["am"] and tx["ma"] != tx["am"] and tx["ma"] == tx["lma"] and tx["am"] == tx["lam"], f"matin et après-midi de couleurs différentes, reprises dans la légende ({tx['ma']} / {tx['am']})")
+    taille = tx["taille"]
     # --- tri par médecin
     trier("medecin")
     ok(pg.evaluate(CONTENU, "medecin") == [], f"par médecin : vacations, repos et télétravail exacts {pg.evaluate(CONTENU, 'medecin')[:3]}")
     ok(pg.inner_text("#genBody .eq-m .n >> nth=0") == "DA", "son planning en première ligne")
     e = pg.evaluate(ECRAN)
     ok(e["reste"] >= 0 and e["defile"] <= 0 and not e["coupe"], f"par médecin : tout tient sur un écran ({e})")
+    ok(pg.evaluate(TEXTE)["taille"] == taille and pg.evaluate(TEXTE)["gras"] == ["600"], "par médecin : même taille et même épaisseur que par poste")
     ok(pg.evaluate("localStorage.getItem('planning-radio-tri')") == "medecin", "tri retenu sur l'appareil")
     # --- un jour en grand, en touchant son en-tête ; retour à la semaine
     pg.click("[data-eqjour] >> nth=2"); pg.wait_for_selector("#genBody .eq[data-tri=date]")
@@ -130,7 +142,8 @@ def jouer(p, navigateur, nom):
     ok(pg.evaluate("localStorage.getItem('planning-radio-tri')") == "medecin", "ouvrir un jour ne change pas le tri retenu")
     # --- semaines et mois
     ok(pg.is_disabled("#eqPrec"), "pas de semaine avant la première"); pg.click("#eqSuiv")
-    ok("11 – 15 janvier" in pg.inner_text(".eq-per"), "semaine suivante"); pg.click("#eqAuj"); ok("4 – 8 janvier" in pg.inner_text(".eq-per"), "« Cette semaine »")
+    ok("11 – 15 janvier" in pg.inner_text(".eq-per"), "semaine suivante")
+    ok(pg.evaluate(TEXTE)["taille"] == taille, "la taille du texte ne change pas d'une semaine à l'autre"); pg.click("#eqAuj"); ok("4 – 8 janvier" in pg.inner_text(".eq-per"), "« Cette semaine »")
     trier("poste"); pg.select_option("#eqSem", "m202701")
     ok(pg.locator("#genBody .eq-cadre").count() == 4 and "anvier 2027" in pg.inner_text(".eq-per"), "tout le mois : les quatre semaines à la suite")
     pg.select_option("#eqSem", str(pg.evaluate("dayFromYMD(2027, 1, 18)"))); ok("18 – 22 janvier" in pg.inner_text(".eq-per"), "choix d'une semaine dans la liste")
@@ -164,11 +177,12 @@ def jouer(p, navigateur, nom):
     pg.select_option("#eqSem", str(pg.evaluate("dayFromYMD(2026, 12, 28)"))); trier("poste")
     f = pg.evaluate("({ fe: document.querySelectorAll('#genBody .eq-c.fe').length, note: document.querySelector('#genBody .eq-note').innerText, part: [...document.querySelectorAll('#genBody .eq-d.part')].map((x) => x.innerText), moi: !!document.querySelector('#genBody .eq-ast .moi'), per: document.querySelector('.eq-per span').innerText })")
     ok(f["fe"] > 5 and "Jour de l'an (férié)" in f["note"] and "28 – 31 décembre" in f["per"], f"semaine avec un jour férié : colonne à part ({f['note']})")
-    ok("RAYANN" in f["part"] and f["moi"], "effectif sous le minimum souligné ; ses astreintes en évidence")
-    e = pg.evaluate(ECRAN); ok(not e["deborde"] and e["large"] <= 0, f"nom long entier dans sa case ({e['deborde']})")
+    ok("Rayann" in f["part"] and f["moi"], "effectif sous le minimum souligné ; ses astreintes en évidence")
+    e = pg.evaluate(ECRAN); ok(not e["deborde"] and e["large"] <= 0 and pg.evaluate(TEXTE)["taille"] == taille, f"prénom entier dans sa case, à la même taille que les initiales ({e['deborde']})")
+    ok(pg.evaluate("[eqNom('ALBERT'), eqNom('INT'), eqNom('LEA'), eqNom('DA'), eqNom('JEAN-LUC')].join()") == "Albert,INT,Lea,DA,Jean-Luc", "prénoms en minuscules, initiales inchangées")
     trier("medecin"); m = pg.evaluate("[...document.querySelectorAll('#genBody .eq-m')].map((l) => l.innerText.replace(/\\s+/g, ' '))")
-    ok(m[-1].startswith("RAYANN") and "libre" not in m[-1] and any("Doublon" in x for x in m if x.startswith("OA")), "interne en fin de liste, doublon signalé")
-    pg.click("#eqAuj"); ok("RAYANN" not in pg.inner_text("#genBody .eq-cadre"), "interne absent des semaines où il ne travaille pas")
+    ok(m[-1].startswith("Rayann") and "libre" not in m[-1] and any("Doublon" in x for x in m if x.startswith("OA")), "interne en fin de liste, doublon signalé")
+    pg.click("#eqAuj"); ok("Rayann" not in pg.inner_text("#genBody .eq-cadre"), "interne absent des semaines où il ne travaille pas")
 
     # --- pas de débordement, quelle que soit la largeur
     for l, h in ((320, 568), (375, 762), (430, 873), (820, 1100), (1000, 700), (1366, 690), (1920, 960)):
@@ -197,6 +211,15 @@ def jouer(p, navigateur, nom):
     e = pg.evaluate(ECRAN); ok(e["large"] <= 0 and not e["coupe"] and not e["deborde"], f"interface Classique : même tableau, rien de coupé ({e})")
     pg.reload(); pg.wait_for_selector("#genBody .eq-cadre")
     ok("qui" not in onglets() and pg.get_attribute("#genBody .eq", "data-tri") == "poste", "après rechargement : même page, même tri")
+    # barre d'état du téléphone de la même couleur que le bandeau, dès l'ouverture
+    BANDEAU = "(() => { const x = document.createElement('i'); x.style.color = document.querySelector('meta[name=theme-color]').content; document.body.append(x); const c = getComputedStyle(x).color; x.remove(); return c === getComputedStyle(document.querySelector('header.top')).backgroundColor; })()"
+    ok(pg.evaluate(BANDEAU), "Classique : barre d'état de la couleur du bandeau")
+    ouvrir("admin"); pg.fill("#loginEmail", "a@b.fr"); pg.fill("#loginPw", "x"); pg.click("#loginForm button[type=submit]"); pg.wait_for_selector("#adminBody:not([hidden])")
+    pg.click("#interfaceAdmin summary"); pg.select_option("#interfaceChoix", "premium"); pg.click("#interfaceEnregistrer"); pg.wait_for_function("interfacePremium()")
+    ok(pg.evaluate(BANDEAU), "Moderne : barre d'état de la couleur du bandeau"); ouvrir("general")
+    pg.add_init_script("document.addEventListener('DOMContentLoaded', () => { window.__debut = [document.documentElement.dataset.interface, document.querySelector('meta[name=theme-color]').content]; })")
+    avant = pg.evaluate("document.querySelector('meta[name=theme-color]').content"); pg.reload(); pg.wait_for_selector("#genBody .eq-cadre")
+    ok(pg.evaluate("window.__debut") == ["premium", avant] and pg.evaluate("interfacePremium()"), "à l'ouverture suivante : interface et couleur connues tout de suite")
     ouvrir("admin"); pg.fill("#loginEmail", "a@b.fr"); pg.fill("#loginPw", "x"); pg.click("#loginForm button[type=submit]"); pg.wait_for_selector("#adminBody:not([hidden])")
     regler("ancien"); ouvrir("general")
     ok("qui" in onglets() and pg.locator("#genBody .eq").count() == 0 and pg.locator("#genBody [data-mode=rcp]").count() == 1, "ancienne version : Postes et Général d'avant pour tous")

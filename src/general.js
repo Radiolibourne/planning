@@ -27,12 +27,19 @@ function eqPoste(pub, c) {
   return { nom, complet: principal ? nom : court, site: principal ? "" : site.replace(/-la-Grande$/i, "").replace(/-/g, "\u2011") };
 }
 const eqCouleur = (pub, c) => { const k = siteClass(pub, (pub.postes[c] || {}).site); return `--sc:var(--site${k === "tt" ? "-tt" : k ? k.slice(1) : "0"})`; };
-const eqLong = (ini) => (ini.length > 8 ? " tlong" : ini.length > 4 ? " long" : "");
 const eqAstreinte = (pub, d) => notesDuJour(pub, d).filter((t) => /^astreinte/i.test(t)).map((t) => t.replace(/^astreinte\s*:\s*/i, "").trim()).filter(Boolean);
 const eqNotes = (pub, d) => notesDuJour(pub, d).filter((t) => !/^astreinte/i.test(t));
 const eqJ = (d) => ymd(d).d;
 // Interne, remplaçant ou ancien collègue : placé dans le planning mais absent du classeur. Montré seulement là où il travaille.
 const eqExterne = (ini) => !!(S.P && S.P.docs) && !S.P.docs[ini];
+// Interne ou remplaçant placé par son prénom : « Prénom » plutôt que « PRÉNOM ». À taille égale, il tient dans la case
+// et se distingue des initiales. Initiales (jusqu'à 3 lettres) inchangées, sauf un prénom de 3 lettres hors classeur (« Léa »).
+function eqNom(ini) {
+  const t = String(ini), nu = t.normalize("NFD").replace(/[\u0300-\u036f]/g, "").toUpperCase();
+  const prenom = nu.length > 3 || (nu.length === 3 && eqExterne(t) && /^(?:[^AEIOUY][AEIOUY][A-Z]|[AEIOUY][^AEIOUY][AEIOUY])$/.test(nu));
+  return prenom ? t.toLowerCase().replace(/(^|[\s'-])(\p{L})/gu, (m, a, b) => a + b.toUpperCase()) : t;
+}
+const eqNoms = (l) => l.map((i) => esc(eqNom(i)));
 // « 4 – 8 janvier », « 30 nov. – 4 déc. »
 const EQ_MOIS = ["janv.", "févr.", "mars", "avril", "mai", "juin", "juil.", "août", "sept.", "oct.", "nov.", "déc."];
 function eqPeriode(js) {
@@ -68,8 +75,8 @@ function eqSemaine(pub, lundi, tri, jour, me) {
   const connues = cols.some((c) => c.ferie) ? astreintesConnues() : null;
   const ast = cols.map(({ d, ferie }) => (ferie ? connues.get(d) || [] : eqAstreinte(pub, d)));
   const infos = cols.flatMap(({ d, ferie }) => (ferie ? [`${JC[weekday(d)]} ${eqJ(d)} : ${ferie} (férié)`] : eqNotes(pub, d).length ? [`${JC[weekday(d)]} ${eqJ(d)} : ${eqNotes(pub, d).join(", ")}`] : []));
-  let corps = `<div class="eq-l eq-sh" aria-hidden="true"><div></div>${cols.map((c) => (c.ferie ? `<div class="fe"></div>` : "<div><span>matin</span><span>après-midi</span></div>")).join("")}</div>`
-    + (ast.some((x) => x.length) ? `<div class="eq-l eq-ast" role="row"><div class="n" role="rowheader">Astreinte</div>${ast.map((x) => `<div role="cell" class="${me && x.includes(me) ? "moi" : ""}${eqLong(x.join(" "))}">${x.map(esc).join(" ") || "—"}</div>`).join("")}</div>` : "")
+  let corps = `<div class="eq-l eq-sh" aria-hidden="true"><div></div>${cols.map((c) => (c.ferie ? `<div class="fe"></div>` : '<div><span class="ma">matin</span><span class="am">après-midi</span></div>')).join("")}</div>`
+    + (ast.some((x) => x.length) ? `<div class="eq-l eq-ast" role="row"><div class="n" role="rowheader">Astreinte</div>${ast.map((x) => `<div role="cell" class="${me && x.includes(me) ? "moi" : ""}">${eqNoms(x).join(" ") || "—"}</div>`).join("")}</div>` : "")
     + (tri === "poste" && infos.length ? `<div class="eq-note" role="row"><span role="cell">${infos.map(esc).join(" · ")}</span></div>` : "");
   const colonne = (f) => cols.map(({ d, ferie }) => (ferie ? '<div class="eq-c fe" role="cell"></div>' : `<div class="eq-c" role="cell">${f(d)}</div>`)).join("");
 
@@ -78,16 +85,16 @@ function eqSemaine(pub, lundi, tri, jour, me) {
       if (!caseOuverte(pub, d, h, c)) return { t: "—", c: "v" };
       const occ = occupants(pub, d, h, c);
       if (!occ.length) return { t: "fermé", c: "f" };
-      return { t: occ.map((o) => `<span class="i${o.tt ? " tt" : ""}${o.ini === me ? " me" : ""}${eqLong(o.ini)}"${o.tt ? ' title="Télétravail"' : ""}>${esc(o.ini)}${o.tt ? "*" : ""}</span>`).join(""),
+      return { t: occ.map((o) => `<span class="i${o.tt ? " tt" : ""}${o.ini === me ? " me" : ""}"${o.tt ? ' title="Télétravail"' : ""}>${esc(eqNom(o.ini))}${o.tt ? "*" : ""}</span>`).join(""),
         c: (occ.some((o) => o.ini === me) ? "moi" : "") + (occ.length < ((pub.postes[c] || {}).need || 1) ? " part" : "") };
     };
-    const bloc = (x, apm) => `<div class="eq-d ${x.c}${apm ? " am" : ""}"${/part/.test(x.c) ? ' title="Effectif sous le minimum"' : ""}>${x.t}</div>`;
+    const bloc = (x, per) => `<div class="eq-d ${x.c}${per}"${/part/.test(x.c) ? ' title="Effectif sous le minimum"' : ""}>${x.t}</div>`;
     for (const c of postesAffiches(pub)) {
       if (!cols.some(({ d, ferie }) => !ferie && HALVES.some((h) => caseOuverte(pub, d, h, c)))) continue;   // poste sans ouverture cette semaine
       const p = eqPoste(pub, c);
       corps += `<div class="eq-l" role="row"><div class="n" role="rowheader" style="${eqCouleur(pub, c)}" title="${esc((pub.postes[c] || { label: c }).label)}"><span>${esc(p.nom)}</span>${p.site ? `<small>${esc(p.site)}</small>` : ""}</div>${colonne((d) => {
         const m = demi(d, "M", c), a = demi(d, "AM", c);
-        return m.t === a.t ? bloc(m) : bloc(m) + bloc(a, true);
+        return m.t === a.t ? bloc(m, "") : bloc(m, " ma") + bloc(a, " am");
       })}</div>`;
     }
     return cadre(corps, `Semaine du ${fmtDay(lundi)}, par poste`);
@@ -107,10 +114,10 @@ function eqSemaine(pub, lundi, tri, jour, me) {
     if (!st && eqExterne(ini)) return { t: "", c: "rep", l: "—" };
     return { t: st === "OFF" ? "repos" : st === "ABS" ? "absent" : st === "INDISPO" ? "indispo" : st ? esc(st) : "libre", c: st === "ABS" ? "abs" : "rep", l: st ? STATUT_LABEL[st] || st : "Sans poste" };
   };
-  const case2 = (x, per) => `<div class="eq-v ${x.c}" title="${esc(per + " : " + x.l)}">${x.t}</div>`;
-  for (const ini of docs) corps += `<div class="eq-l eq-m${ini === me ? " me" : ""}" role="row"><div class="n${eqLong(ini)}" role="rowheader">${esc(ini)}</div>${colonne((d) => {
+  const case2 = (x, per, cl) => `<div class="eq-v ${x.c}${cl}" title="${esc(per + " : " + x.l)}">${x.t}</div>`;
+  for (const ini of docs) corps += `<div class="eq-l eq-m${ini === me ? " me" : ""}" role="row"><div class="n" role="rowheader">${esc(eqNom(ini))}</div>${colonne((d) => {
     const m = vac(ini, d, "M"), a = vac(ini, d, "AM");
-    return m.t === a.t && m.c === a.c ? case2(m, "Journée") : case2(m, "Matin") + case2(a, "Après-midi");
+    return m.t === a.t && m.c === a.c ? case2(m, "Journée", "") : case2(m, "Matin", " ma") + case2(a, "Après-midi", " am");
   })}</div>`;
   return cadre(corps, `Semaine du ${fmtDay(lundi)}, par médecin`);
 }
@@ -120,11 +127,11 @@ function eqJournee(pub, d, me) {
   const ast = eqAstreinte(pub, d), notes = eqNotes(pub, d), pd = perDoctor(pub);
   const demi = (h, c) => {
     if (!caseOuverte(pub, d, h, c)) return '<span class="v">—</span>';
-    return occupants(pub, d, h, c).map((o) => `<span class="eq-p${o.tt ? " tt" : ""}${o.ini === me ? " me" : ""}"${o.tt ? ' title="Télétravail"' : ""}>${esc(o.ini)}${o.tt ? "*" : ""}</span>`).join("") || '<span class="f">fermé</span>';
+    return occupants(pub, d, h, c).map((o) => `<span class="eq-p${o.tt ? " tt" : ""}${o.ini === me ? " me" : ""}"${o.tt ? ' title="Télétravail"' : ""}>${esc(eqNom(o.ini))}${o.tt ? "*" : ""}</span>`).join("") || '<span class="f">fermé</span>';
   };
-  let html = `<div class="eq-jt"><b>${JOURS[weekday(d)]} ${eqJ(d)} ${MOIS[ymd(d).m - 1]}</b>${ast.length ? `<span class="a${ast.includes(me) ? " moi" : ""}">Astreinte ${ast.map(esc).join(" ")}</span>` : ""}<button type="button" data-eqfermer aria-label="Revenir à la semaine">✕</button></div>`
+  let html = `<div class="eq-jt"><b>${JOURS[weekday(d)]} ${eqJ(d)} ${MOIS[ymd(d).m - 1]}</b>${ast.length ? `<span class="a${ast.includes(me) ? " moi" : ""}">Astreinte ${eqNoms(ast).join(" ")}</span>` : ""}<button type="button" data-eqfermer aria-label="Revenir à la semaine">✕</button></div>`
     + (notes.length ? `<div class="eq-note">${notes.map(esc).join(" · ")}</div>` : "")
-    + `<div role="table" aria-label="Postes du ${fmtDay(d)}"><div class="eq-g tete" role="row"><div role="columnheader"></div><div role="columnheader">Matin</div><div role="columnheader">Après-midi</div></div>`;
+    + `<div role="table" aria-label="Postes du ${fmtDay(d)}"><div class="eq-g tete" role="row"><div role="columnheader"></div><div role="columnheader" class="ma">Matin</div><div role="columnheader" class="am">Après-midi</div></div>`;
   for (const c of postesAffiches(pub)) {
     if (!HALVES.some((h) => caseOuverte(pub, d, h, c))) continue;
     const p = eqPoste(pub, c), m = demi("M", c), a = demi("AM", c);
@@ -137,8 +144,8 @@ function eqJournee(pub, d, me) {
     const e = HALVES.map((h) => { const v = pd[ini][`${d}_${h}`]; return v && v.code ? "" : v && v.statut === "ABS" ? "Absents" : v && v.statut === "INDISPO" ? "Indisponibles" : v && v.statut ? "Repos" : "Sans poste"; });
     if (e[0] && e[1]) (absents[e[0] === e[1] ? e[0] : e.includes("Absents") ? "Absents" : e[0]] ||= []).push(ini);
   }
-  return html + (rcp.length ? `<div class="eq-bas rcp"><b>RCP</b> ${rcp.map((x) => `${esc(libRcp(x.service))} ${esc((horaireRcp(x.horaire, d).match(/\d{1,2}h\d{0,2}/) || [""])[0])} <b>${x.ini.map(esc).join("/") || "—"}</b>`).join(" · ")}</div>` : "")
-    + (Object.keys(absents).length ? `<div class="eq-bas">${["Repos", "Absents", "Indisponibles", "Sans poste"].filter((k) => absents[k]).map((k) => `${k} : <b>${absents[k].map(esc).join(", ")}</b>`).join(" · ")}</div>` : "");
+  return html + (rcp.length ? `<div class="eq-bas rcp"><b>RCP</b> ${rcp.map((x) => `${esc(libRcp(x.service))} ${esc((horaireRcp(x.horaire, d).match(/\d{1,2}h\d{0,2}/) || [""])[0])} <b>${eqNoms(x.ini).join("/") || "—"}</b>`).join(" · ")}</div>` : "")
+    + (Object.keys(absents).length ? `<div class="eq-bas">${["Repos", "Absents", "Indisponibles", "Sans poste"].filter((k) => absents[k]).map((k) => `${k} : <b>${eqNoms(absents[k]).join(", ")}</b>`).join(" · ")}</div>` : "");
 }
 
 const EQ_FLECHE = '<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 4v11m0 0-4-4m4 4 4-4M5 19h14"/></svg>';
@@ -169,10 +176,10 @@ function renderGeneralUnique() {
     const ab = (l) => { const w = pub.semaines.find((x) => x.lundi === l); return w && w.type ? ` (semaine ${w.type})` : ""; };
     const options = mois.map((m) => `<optgroup label="${libMoisNum(m)}">${sems.filter((l) => moisDeJour(jours(l)[0]) === m).map((l) => `<option value="${l}"${!duMois && l === lundi ? " selected" : ""}>${eqPeriode(jours(l))}${ab(l)}</option>`).join("")}${tri !== "date" ? `<option value="m${m}"${duMois && m === e.mois ? " selected" : ""}>Tout ${libMoisNum(m)}</option>` : ""}</optgroup>`).join("");
     const ici = !duMois && lundi === mondayOf(ref) && (tri !== "date" || jour === ref);
-    const legende = `<span class="eq-leg">${tri !== "date" ? '<span class="petit" aria-label="Matin en haut, après-midi en bas">↑ matin &nbsp;↓ après-midi</span>' : ""}<span>* télétravail</span></span>`;
     // retour à la date du jour (le week-end : prochain jour travaillé ; planning terminé : dernier jour)
     const retour = tri === "date" ? (ref === auj ? "Aujourd'hui" : ref > auj ? "Prochain jour" : "Dernier jour") : mondayOf(ref) === mondayOf(auj) ? "Cette semaine" : ref > auj ? "Semaine à venir" : "Dernière semaine";
-    const droite = ici ? legende : `<button class="x" type="button" id="eqAuj">${retour}</button>`;
+    // légende : couleurs du matin et de l'après-midi, puis journée entière et télétravail, ou le retour à la semaine en cours
+    const droite = `<div class="eq-leg">${tri === "poste" ? '<div><i class="ma">matin</i><i class="am">après-midi</i></div>' : tri === "medecin" ? '<div class="petit" aria-label="Matin en haut, après-midi en bas">↑ matin &nbsp;↓ après-midi</div>' : ""}${ici ? `<div>${tri === "poste" ? '<i class="jr">journée</i>' : ""}<span>* télétravail</span></div>` : `<button class="x" type="button" id="eqAuj">${retour}</button>`}</div>`;
     body.innerHTML = `<div class="eq" data-tri="${tri}"><div class="eq-b1">${onglets}<div class="eq-exp"><button class="b mini" id="genPdf" type="button" title="PDF de la semaine">${EQ_FLECHE}PDF</button>${S.P ? `<button class="b mini" id="genXlsx" type="button" title="Tout le planning publié en Excel">${EQ_FLECHE}Excel</button>` : ""}</div></div>`
       + barre(duMois ? km > 0 : k > 0, duMois ? km < mois.length - 1 : k < sems.length - 1, duMois ? ["Mois précédent", "Mois suivant"] : ["Semaine précédente", "Semaine suivante"],
         `<label class="eq-per"><span>${duMois ? libMoisNum(e.mois) : eqPeriode(jours(lundi))}</span><select id="eqSem" aria-label="Semaine affichée">${options}</select></label>`, droite)
@@ -205,18 +212,24 @@ function renderGeneralUnique() {
   ajusterGeneral();
 }
 
-// Tout sur un écran : la plus grande taille de ligne pour laquelle le tableau tient (sinon la plus petite, et la page défile)
+// Tout sur un écran : la taille du texte ne change jamais, seul l'espacement des lignes (--h) s'ajuste à la place disponible
 function ajusterGeneral() {
   const eq = $("genBody").querySelector(".eq[data-tri]");
   if (!eq || !eq.offsetParent) return;
   eq.style.removeProperty("--h");
-  if (eq.querySelectorAll(".eq-cadre").length !== 1) return;   // tout le mois : taille normale, la page défile
+  // prénom plus large que sa case (rare) : lettres un peu resserrées, sinon abrégé (« Maxim. »), jamais plus petit ;
+  // le nom entier reste visible dans la journée et par médecin
+  for (const x of eq.querySelectorAll(".eq-d .i")) {
+    const place = x.parentElement.clientWidth, nom = x.textContent;
+    if (x.offsetWidth > place) x.classList.add("serre");
+    for (let n = 5; n > 2 && x.offsetWidth > place; n--) { x.textContent = nom.slice(0, n) + "."; x.title = nom; }
+  }
+  if (eq.querySelectorAll(".eq-cadre").length !== 1) return;   // tout le mois : espacement normal, la page défile
   const nav = $("tabs").getBoundingClientRect(), ordi = matchMedia("(min-width: 1000px)").matches;
   const bas = !ordi && nav.top > innerHeight / 2 ? nav.top : innerHeight;
-  const dispo = bas - 6 - (eq.getBoundingClientRect().top + window.scrollY);
-  const [min, max, pas] = ordi ? [19, 32, 0.5] : [13, innerWidth >= 600 ? 24 : eq.dataset.tri === "date" ? 19 : 17.5, 0.25];
-  const vacs = [...eq.querySelectorAll(".eq-v")];   // libellés des vacations : jamais coupés non plus
-  const tient = (k) => { eq.style.setProperty("--h", min + k * pas + "px"); return eq.offsetHeight <= dispo && !vacs.some((x) => x.scrollWidth > x.clientWidth); };
+  const dispo = bas - 6 - (eq.getBoundingClientRect().top + window.scrollY), f = parseFloat(getComputedStyle(eq).fontSize);
+  const [min, max] = ordi ? [17.5, 32] : eq.dataset.tri === "date" ? [f * 0.8, f * 1.45] : [f, f * 1.75], pas = 0.1;
+  const tient = (k) => { eq.style.setProperty("--h", (min + k * pas).toFixed(2) + "px"); return eq.offsetHeight <= dispo; };
   let bon = 0, trop = Math.round((max - min) / pas) + 1;   // recherche par moitiés : peu de mises en page successives
   while (trop - bon > 1) { const k = (bon + trop) >> 1; if (tient(k)) bon = k; else trop = k; }
   tient(bon);
