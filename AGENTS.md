@@ -65,6 +65,7 @@ bash tests/emulateur/run.sh             # si les règles Firestore changent (dem
 - Pour la première, il doit aussi donner la liste des postes du socle commun.
 
 **Derniers travaux** (le plus récent en premier ; le 19 et le 21/12, l'assistant n'était pas noté)
+- 26/12, Codex : tableau Général à l’essai, matin vert menthe et après-midi bleu ciel avec liserés assortis.
 - 26/12, Claude : création de ce fichier, pour se passer le relais entre Claude et Codex.
 - 26/12, Claude : page Général, même taille et même épaisseur de texte partout, matin jaune et après-midi bleu ; barre d'état de l'iPhone de la couleur du bandeau (`139042d`).
 - 26/12, Claude : page Général en un seul tableau, à trier par poste, médecin ou date (`5ff7999`, `5a72fef`).

@@ -117,6 +117,12 @@ def jouer(p, navigateur, nom):
     tx = pg.evaluate(TEXTE)
     ok(len(tx["taille"]) == 1 and tx["gras"] == ["600"] and tx["style"] == ["normal"] and tx["souligne"] in ([], ["none"]), f"une seule taille et une seule épaisseur de texte ({tx['taille']} {tx['gras']} {tx['style']} {tx['souligne']})")
     ok(tx["ma"] and tx["am"] and tx["ma"] != tx["am"] and tx["ma"] == tx["lma"] and tx["am"] == tx["lam"], f"matin et après-midi de couleurs différentes, reprises dans la légende ({tx['ma']} / {tx['am']})")
+    ok((tx["ma"], tx["am"]) == ("rgb(194, 241, 217)", "rgb(185, 221, 255)"), "matin vert menthe et après-midi bleu ciel")
+    ok(pg.evaluate("""() => [...document.querySelectorAll('#genBody .eq-d, #genBody .eq-leg i')].every(el => {
+      const style = getComputedStyle(el);
+      if (el.matches('.f, .v, .moi, :not(.ma, .am)')) return style.borderLeftWidth === '0px';
+      return style.borderLeftWidth === '3px' && style.borderLeftColor === (el.matches('.ma') ? 'rgb(9, 151, 104)' : 'rgb(34, 118, 207)');
+    })"""), "liserés assortis aux demi-journées et à la légende, hors journées entières, cases personnelles, fermées ou vides")
     taille = tx["taille"]
     # --- tri par médecin
     trier("medecin")

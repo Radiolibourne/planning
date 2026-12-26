@@ -1,14 +1,18 @@
 /* Page Général en un seul tableau (src/general.js) : Postes et Général réunis.
    --f : taille du texte, la même pour toutes les cases, toutes les semaines et tous les tris (elle ne dépend que de l'appareil).
    --h : hauteur d'une demi-journée, choisie par ajusterGeneral() pour que tout tienne sur un écran (l'espacement change, pas le texte).
-   Une seule épaisseur de texte (600) ; matin jaune, après-midi bleu, gris quand la même équipe reste toute la journée. */
+   Une seule épaisseur de texte (600) ; matin vert menthe, après-midi bleu, gris quand la même équipe reste toute la journée. */
 html #vGeneral.unique > .card { padding: 0; margin: 0; background: none; border: 0; box-shadow: none; }
 html #vGeneral.unique > .card > h2 { position: absolute; width: 1px; height: 1px; margin: 0; overflow: hidden; clip-path: inset(50%); white-space: nowrap; }
 html #vGeneral.unique > .card > .sub { display: none; }
 .eq { --f: clamp(11px, 3.2vw, 14px); --fs: calc(var(--f) * .78); --h: calc(var(--f) * 1.2); --e: clamp(.5px, calc((var(--h) - var(--f)) * .5), 2px); --l1: calc(var(--f) * 6.75);
-  --mat: color-mix(in srgb, #f5bd12 25%, var(--panel)); --apm: color-mix(in srgb, #3d7be0 21%, var(--panel)); --jr: color-mix(in srgb, #8194af 14%, var(--panel));
+  --mat: #c2f1d9; --apm: #b9ddff; --filet-mat: #099768; --filet-apm: #2276cf;
+  --jr: color-mix(in srgb, #8194af 14%, var(--panel));
   --regle: color-mix(in srgb, #8194af 26%, var(--panel)); --fin: color-mix(in srgb, #8194af 20%, var(--panel)); --sien: var(--pv-own, #12457e);
   color: var(--ink); font-size: var(--f); font-weight: 600; letter-spacing: 0; }
+html[data-mode="dark"] .eq {
+  --mat: #16463c; --apm: #193958; --filet-mat: #51d6a5; --filet-apm: #70baff;
+}
 .eq[data-tri=medecin] { --l1: 80px; }
 .eq[data-tri=date] { --f: clamp(13px, 3.8vw, 17px); --h: calc(var(--f) * 1.15); }
 .eq .grand, .eq .eq-sh { display: none; }
@@ -66,10 +70,12 @@ html #vGeneral.unique > .card > .sub { display: none; }
 .eq .fe { background: repeating-linear-gradient(135deg, var(--fin) 0 3px, transparent 3px 7px); }
 .eq-h .fe, .eq-ast .fe { background: none; }
 .eq-d, .eq-v { flex: 1 1 auto; min-width: 0; min-height: var(--h); border-radius: 5px; padding-top: .5px; line-height: min(calc(var(--f) * 1.1), calc(var(--h) - .5px)); display: flex; align-items: center; justify-content: center; text-align: center; }
-/* par poste : jaune le matin, bleu l'après-midi, gris si l'équipe reste la même toute la journée */
+/* par poste : vert menthe le matin, bleu l'après-midi, gris si l'équipe reste la même toute la journée */
 .eq-d { flex-wrap: wrap; align-content: center; gap: 0 .3em; padding: max(.5px, calc((var(--h) - var(--f) * 1.1) * .5)) 1px; line-height: calc(var(--f) * 1.1); background: var(--jr); }
 .eq-d.ma { background: var(--mat); }
 .eq-d.am { background: var(--apm); }
+.eq-d.ma:not(.v, .f, .moi), .eq-leg i.ma { border-left: 3px solid var(--filet-mat); }
+.eq-d.am:not(.v, .f, .moi), .eq-leg i.am { border-left: 3px solid var(--filet-apm); }
 .eq-d.f { background: var(--closed-bg); color: var(--closed-ink); }
 .eq-d.v { background: none; color: color-mix(in srgb, var(--muted) 55%, var(--panel)); }
 .eq-d.part { box-shadow: inset 0 -2px 0 var(--warn); }
