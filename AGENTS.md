@@ -48,6 +48,9 @@ bash tests/emulateur/run.sh             # si les règles Firestore changent (dem
 - PR 1 (audit : fiabilité, confidentialité, continuité) : en conflit avec `main`. Avant de la reprendre, y intégrer `main` en gardant ce qui y a été ajouté, surtout dans `src/online.html` et `publication.yml`.
 - PR 2 (refonte Premium) : cette interface a été mise en ligne à part, puis remplacée par Moderne. Sans doute à fermer, à confirmer avec Ayoub.
 
+**À savoir**
+- La tâche horaire de GitHub (calendriers d'abonnement, notifications) ne passe en réalité que toutes les 4 à 8 heures : constaté du 19 au 26 décembre dans l'onglet Actions. GitHub ne garantit pas l'heure des tâches programmées.
+
 **En attente d'une décision d'Ayoub**
 - Neuf idées pour faciliter la confection du planning (30/11). Ne rien commencer sans son choix :
   1. socle commun (scanner, IRM 1, écho…) et part de chacun, spécialités servies d'abord ;
