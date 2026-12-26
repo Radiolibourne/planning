@@ -52,6 +52,7 @@ Lire `CLAUDE.md` en entier : architecture, règles absolues (dépôt public, tes
 |---|---|
 | `CLAUDE.md`, section « Pour qui, pour quoi » | Propriétaire, sites, taille de l'équipe. Remplacer par le nouveau service |
 | `CLAUDE.md`, section « État et limites connues » | Décisions du service d'origine (voir ci-dessous) : à revoir avec le nouveau responsable |
+| `AGENTS.md` | Propriétaire, adresse du site, et section « Où on en est » : état des travaux du service d'origine, à vider |
 | `README.md`, première ligne | Noms des sites |
 | `src/app.html` (sous-titre du générateur hors ligne) | Noms des sites |
 | `ADAPTER.md` | Peut être supprimé une fois l'adaptation faite |

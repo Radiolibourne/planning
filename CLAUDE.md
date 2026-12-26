@@ -8,6 +8,8 @@
   - `demo.html` : même page en démonstration (données fictives, stockage local au navigateur).
   - `generateur-hors-ligne.html` : générateur autonome sans connexion (classeur → planning Excel + calendriers .ics).
 
+- **Codex (ChatGPT) travaille aussi sur ce dépôt.** Au début de chaque travail : `git pull`, puis lire « Où on en est » dans `AGENTS.md`. À la fin : mettre cette partie à jour dans le même commit.
+
 ## Règles absolues
 1. **Dépôt public : aucune donnée réelle du service.** Jamais le vrai classeur de paramètres, jamais de vraies initiales ou de vrais noms, dans le code, les tests, les exemples ou les messages de commit. Données fictives seulement : DA, DB, IA, IB, SA, SB, SC, OA, OB, OC, SD.
 2. **Le code d'équipe et les UID administrateurs ne vont jamais dans le dépôt.** Ils vivent uniquement dans les règles Firestore collées dans la console Firebase. `config/firebase.json` (clé API web, projectId…) est public par nature et peut être commité.
@@ -21,7 +23,8 @@
 pip install -r outils/requirements.txt && python -m playwright install chromium   # une fois
 python outils/creer_parametres_exemple.py   # régénère exemple/parametres_exemple.xlsx (si sa structure change)
 python outils/construire.py                 # construit dist/ (lit config/firebase.json s'il existe)
-python tests/lancer_tests.py                # construit puis lance tous les tests (~1 min)
+python tests/lancer_tests.py                # construit puis lance les tests (~5 min)
+python tests/test_interface_premium.py      # en plus : interface Moderne et retour Classique (étape à part sur GitHub)
 ```
 Si Chromium est déjà installé ailleurs, définir `CHROMIUM_PATH`. Les tests n'accèdent jamais au réseau : Firebase y est **simulé** (`tests/test_firebase.py` en mode code d'équipe, `tests/test_comptes.py` en mode comptes avec accès par code désactivé), avec une doublure des modules SDK et un faux serveur qui applique la logique des règles de sécurité. **Toute modification de `firestoreRules()` doit être reportée dans ces faux serveurs.**
 

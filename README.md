@@ -80,6 +80,8 @@ La configuration Firebase est publique par nature. En revanche, le **code d'équ
 
 Si une modification ajoute une colonne ou un onglet au classeur de paramètres, Claude Code l'indique dans la pull request. Il faudra alors compléter votre vrai classeur, puis le redéposer sur le site.
 
+Codex (ChatGPT) peut aussi modifier ce dépôt. Les deux assistants se passent le relais dans `AGENTS.md` : consignes, travaux en cours et derniers changements.
+
 Le code vous appartient. Il est lisible et documenté (`CLAUDE.md`), et n'importe quel développeur peut le reprendre.
 
 ## Contenu du dépôt
