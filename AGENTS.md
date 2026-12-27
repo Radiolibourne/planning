@@ -45,10 +45,11 @@ bash tests/emulateur/run.sh             # si les règles Firestore changent (dem
 - Page Général en un seul tableau, à la place de Postes et Général. C'est Ayoub qui l'activera pour l'équipe (Admin → Accueil → Apparence commune de l'application → Page Général). D'ici là, garder les anciennes pages dans le code.
 
 **Brouillons à ne pas fusionner sans l'accord d'Ayoub**
-- PR 1 (audit de décembre) : ses corrections sans migration ont été reprises et complétées dans la branche `audit-planning-2026-12-27`. Restent dans la PR 1, à décider avec Ayoub : confidentialité renforcée (paramètres et congés lus par chacun pour soi seulement), calendrier par un service privé, outil de restauration d'une sauvegarde. Ne pas la fusionner telle quelle : elle retire les abonnements calendrier actuels et ignore `config/apparence`.
+- PR 1 (audit de décembre) : ses corrections sans migration ont été reprises, complétées et mises en ligne le 27/12 (`193878f`). Restent dans la PR 1, à décider avec Ayoub : confidentialité renforcée (paramètres et congés lus par chacun pour soi seulement), calendrier par un service privé, outil de restauration d'une sauvegarde. Ne pas la fusionner telle quelle : elle retire les abonnements calendrier actuels et ignore `config/apparence`.
 - PR 2 (refonte Premium) : cette interface a été mise en ligne à part, puis remplacée par Moderne. Sans doute à fermer, à confirmer avec Ayoub.
 
 **À savoir**
+- `tests/test_general.py`, ligne « 375 px, poste : un seul écran » : échoue par moments (planning tiré au hasard), déjà avant l'audit. Relancer avant de chercher une panne ; à stabiliser.
 - La tâche horaire de GitHub (calendriers d'abonnement, notifications) ne passe en réalité que toutes les 6 heures environ, avec jusqu'à 10 heures d'écart (constaté du 17 au 26 décembre dans l'onglet Actions). GitHub ne garantit pas l'heure des tâches programmées.
 
 **En attente d'une décision d'Ayoub**
