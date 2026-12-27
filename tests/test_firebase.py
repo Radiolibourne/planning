@@ -50,6 +50,7 @@ def server(op, a):
         return {'uid': u[1], 'email': a['email']} if u and u[0] == a['pw'] else {'error': 'auth/invalid-credential'}
     if op in ('get', 'list'):
         if not can_read(p): return denied()
+        if seg(p)[0] == 'motifs' and not is_admin(uid) and not (op == 'get' and uid and DB.get(p, {}).get('uid') == uid): return denied()
         if op == 'get': return {'data': copy.deepcopy(DB.get(p))}
         n = len(seg(p)) + 1
         return {'docs': [dict(id=k.split('/')[-1], **v) for k, v in DB.items() if k.startswith(p + '/') and len(seg(k)) == n]}

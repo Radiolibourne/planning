@@ -97,7 +97,9 @@ def peut_ecrire(op, path, uid, data):
         return is_admin(uid) and op != "set" or (is_admin(uid) and op == "set" and set(data) <= {"quand", "qui", "action", "detail"})
     if s[0] == "motifs":
         if op == "del": return is_admin(uid) or (old is not None and old.get("uid") == uid)
-        return is_admin(uid) or (uid is not None and membre(uid) and set(data) <= {"ini", "uid", "motif"} and data.get("uid") == uid
+        return is_admin(uid) or (uid is not None and membre(uid) and (old is None or old.get("uid") == uid)
+                                 and DB.get(f"espaces/{TEAM}/indispos/{s[1]}", {}).get("ini") == moi(uid).get("ini")
+                                 and set(data) <= {"ini", "uid", "motif"} and data.get("uid") == uid
                                  and data.get("ini") == moi(uid).get("ini") and len(str(data.get("motif", ""))) <= 100)
     if s[0] == "membres": return is_admin(uid)
     if s[0] == "admins": return is_admin(uid) and uid != s[1]
@@ -249,6 +251,14 @@ with sync_playwright() as pw:
     autre = [k for k, v in DB.items() if k.startswith("motifs/")][0]
     r2 = doc.evaluate("""async (p) => { const o = JSON.parse(await window.__fb('get', JSON.stringify({path: p, uid: 'quelquun-dautre'}))); return o.error || 'lu'; }""", autre)
     ok(r2 == "permission-denied", "serveur : motif illisible pour un collègue")
+    # Collègue validé, pas simplement un visiteur anonyme.
+    uid_autre = "FictifAutreUid0000000000"
+    DB[f"membres/{uid_autre}"] = {"ini": "DB"}
+    ok(not peut_ecrire("set", autre, uid_autre, {"ini": "DB", "uid": uid_autre, "motif": "test"}),
+       "serveur : un collègue validé ne peut remplacer le motif")
+    ok(not peut_ecrire("set", "motifs/inexistant", uid_da, {"ini": "DA", "uid": uid_da, "motif": "test"}),
+       "serveur : motif sans absence correspondante refusé")
+    DB.pop(f"membres/{uid_autre}")
     r = doc.evaluate("""async ([t, j]) => JSON.parse(await window.__fb('add', JSON.stringify({path: 'espaces/' + t + '/indispos', uid: globalThis.__uid,
         data: {ini: 'DB', d1: j, d2: j, periode: 'Journée', motif: 'test', creeLe: 1}}))).error || 'accepté'""", [TEAM, numero_jour(x)])
     ok(r == "permission-denied", "serveur : impossible de déclarer une absence au nom d'un collègue")

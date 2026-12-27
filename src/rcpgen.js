@@ -30,6 +30,20 @@ function debutRcp(horaire, d) {
   const m = /(\d{1,2})\s*h\s*(\d{0,2})/i.exec(h);
   return m ? +m[1] * 60 + (+m[2] || 0) : 12 * 60;
 }
+// Une heure sans fin explicite ne permet pas de déduire une durée.
+function intervalleRcp(horaire, d) {
+  const h = typeof horaireRcp === "function" ? horaireRcp(horaire, d) : String(horaire || "");
+  const m = /(\d{1,2})\s*h\s*(\d{0,2})(?:\s*[-–—]\s*(\d{1,2})\s*h\s*(\d{0,2}))?/i.exec(h);
+  if (!m) return null;
+  const debut = +m[1] * 60 + (+m[2] || 0);
+  const fin = m[3] === undefined ? null : +m[3] * 60 + (+m[4] || 0);
+  return { debut, fin: fin > debut ? fin : null };
+}
+function chevaucheRcp(a, b) {
+  return !!(a && b && (a.debut === b.debut ||
+    (a.debut < b.debut && a.fin !== null && b.debut < a.fin) ||
+    (b.debut < a.debut && b.fin !== null && a.debut < b.fin)));
+}
 const rangDansMois = (d) => Math.ceil(ymd(d).d / 7);
 
 function occurrencesRcp(rcps, du, au, feries) {
@@ -99,11 +113,21 @@ function genererRcp({ rcps, du, au, feries, dispo, historique, graine = 1, essai
       (cnt[i] = cnt[i] || {})[r.id] = (hist[i] && hist[i][r.id]) || 0;
     }
     for (const i of Object.keys(cnt)) tot[i] = Object.values(cnt[i]).reduce((a, b) => a + b, 0);
-    const res = [];
+    const res = [], occup = new Map();
+    const occupe = (i, o) => (occup.get(i + "|" + o.d) || []).some((h) => chevaucheRcp(h, intervalleRcp(parId[o.id].horaire, o.d)));
+    const reserver = (i, o) => {
+      const k = i + "|" + o.d;
+      occup.set(k, [...(occup.get(k) || []), intervalleRcp(parId[o.id].horaire, o.d)]);
+    };
+    // Les RCP « tous » restent obligatoires pour tous les inscrits présents.
+    for (const o of occs) {
+      const r = parId[o.id];
+      if (r.mode === "tous") for (const i of new Set(r.medecins)) if (!indispo[o.d + "|" + o.id][i]) reserver(i, o);
+    }
     let manque = 0;
     for (const o of occs) {
       const r = parId[o.id], ind = indispo[o.d + "|" + o.id];
-      const libres = r.medecins.filter((i) => !ind[i]);
+      const libres = [...new Set(r.medecins)].filter((i) => !ind[i]);
       if (r.mode === "tous") {
         res.push({ d: o.d, id: r.id, ini: libres.slice(), manque: libres.length ? 0 : 1 });
         if (!libres.length) manque++;
@@ -113,12 +137,12 @@ function genererRcp({ rcps, du, au, feries, dispo, historique, graine = 1, essai
       for (let k = 0; k < n; k++) {
         let best = null, bs = Infinity;
         for (const i of libres) {
-          if (pris.includes(i)) continue;
+          if (pris.includes(i) || occupe(i, o)) continue;
           const s = c(i, r.id) * 4 + (tot[i] || 0) + ((jour[i] || []).includes(o.d) ? 3 : 0) + (dernier[i + "|" + r.id] === o.d - 7 ? 1 : 0) + rng() * 0.9;
           if (s < bs) { bs = s; best = i; }
         }
-        if (!best) { manque++; break; }
-        pris.push(best);
+        if (!best) { manque += n - pris.length; break; }
+        pris.push(best); reserver(best, o);
         cnt[best][r.id] = c(best, r.id) + 1; tot[best] = (tot[best] || 0) + 1;
         (jour[best] = jour[best] || []).push(o.d); dernier[best + "|" + r.id] = o.d;
       }
@@ -150,11 +174,18 @@ function compteursRcp(occ, rcps, historique) {
 // Problèmes : radiologue indisponible, poste vide, deux RCP qui se chevauchent le même jour
 function controlerRcpGen(occ, rcps, indispo) {
   const parId = Object.fromEntries(rcps.map((r) => [r.id, r]));
-  const pb = [];
+  const pb = [], occup = new Map();
   for (const o of occ) {
     const r = parId[o.id]; if (!r) continue;
     const ind = indispo[o.d + "|" + o.id] || {};
-    for (const i of o.ini) if (ind[i]) pb.push({ d: o.d, id: o.id, ini: i, texte: `${i} ${ind[i]}` });
+    for (const i of o.ini) {
+      if (ind[i]) pb.push({ d: o.d, id: o.id, ini: i, texte: `${i} ${ind[i]}` });
+      const k = i + "|" + o.d, h = intervalleRcp(r.horaire, o.d), precedents = occup.get(k) || [];
+      for (const autre of precedents) if (autre.id === o.id || chevaucheRcp(autre.h, h)) {
+        pb.push({ d: o.d, id: o.id, ini: i, texte: `${i} : conflit avec ${parId[autre.id].service}` });
+      }
+      occup.set(k, [...precedents, { id: o.id, h }]);
+    }
     if (!o.ini.length) pb.push({ d: o.d, id: o.id, texte: "personne" });
     else if (r.mode !== "tous" && o.ini.length < (r.nb || 1)) pb.push({ d: o.d, id: o.id, texte: "incomplet" });
   }

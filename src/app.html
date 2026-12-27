@@ -396,7 +396,7 @@ $("aGen").addEventListener("click", () => {
   const ecart = Math.max(0, +$("aEcart").value || 0);
   const historique = historiqueAstreintes((P.astreintes || []).map((a) => ({ d: a.d, ini: a.ini.toUpperCase() })), per[0], feriesPeriode(per[0] - 366, per[0] - 1, P.feries));
   const points = Object.fromEntries(ASTR_TYPES.map((t) => [t, parseFloat(String($("aPts" + t).value).replace(",", "."))]));
-  const res = genererAstreintes({ du: per[0], au: per[1], participants: parts, indispo, fixes, ecart, points, feries: P.feries, historique, graine: 12345 });
+  const res = genererAstreintes({ du: per[0], au: per[1], participants: parts, indispo, fixes, ecart, points, feries: P.feries, historique, voisines: P.astreintes || [], graine: 12345 });
   AST.res = { res, indispo, ecart, parts, per };
   $("aStatus").innerHTML = res.aPourvoir.length ? `<span class="error">${res.aPourvoir.length} astreinte(s) sans personne disponible : à attribuer à la main.</span>` : "Astreintes générées : vérifiez, puis enregistrez-les dans le classeur.";
   renderAstRes();

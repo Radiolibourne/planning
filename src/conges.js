@@ -30,31 +30,43 @@ function typeSemaineAB(lundi, refA) {
 function decompteConges(abs, doc, an, feries, refA, rttDispo) {
   const debut = dayFromYMD(an, 1, 1), fin = dayFromYMD(an, 12, 31);
   const fer = feries || new Map();
-  const parJour = new Map();
+  const parJour = new Map(), conflits = [];
   for (const a of abs || []) {
     if (!CONGE_TYPES.includes(a.type)) continue;
-    const v = a.periode === "Matin" || a.periode === "Après-midi" ? 0.5 : 1;
+    const demis = a.periode === "Matin" ? ["M"] : a.periode === "Après-midi" ? ["AM"] : ["M", "AM"];
     for (let d = Math.max(a.d1, debut); d <= Math.min(a.d2, fin); d++) {
       if (weekday(d) > 4 || fer.has(d)) continue;
-      const cur = parJour.get(d);
-      parJour.set(d, { type: cur && cur.type !== a.type && cur.val >= 1 ? cur.type : a.type, val: Math.min(1, (cur ? cur.val : 0) + v) });
+      const cur = parJour.get(d) || {};
+      for (const h of demis) {
+        if (!cur[h]) cur[h] = a.type;
+        else if ((cur[h] === "FORM") !== (a.type === "FORM")) conflits.push({ d, h, types: [cur[h], a.type] });
+      }
+      parJour.set(d, cur);
     }
   }
-  const out = { CA: 0, RTT: 0, FORM: 0, jours: [] };
-  for (const [d, x] of parJour) { out[x.type] += x.val; out.jours.push({ d, type: x.type, val: x.val, off: false }); }
-  // règle du off : une fois par semaine où des CA ou RTT sont posés
+  // Deux demandes sur la même demi-journée ne comptent qu'une fois.
+  // Les conflits formation/congés sont retournés pour contrôle administratif.
+  const out = { CA: 0, RTT: 0, FORM: 0, jours: [], conflits };
   const semaines = new Map();
-  for (const [d, x] of parJour) if (x.type === "CA" || x.type === "RTT") {
-    const w = mondayOf(d), s = semaines.get(w) || { CA: 0, RTT: 0 };
-    s[x.type] += x.val; semaines.set(w, s);
+  for (const [d, demis] of parJour) {
+    const types = Object.values(demis);
+    for (const type of new Set(types)) {
+      const val = types.filter((t) => t === type).length / 2;
+      out[type] += val; out.jours.push({ d, type, val, off: false });
+      if (type !== "FORM") {
+        const w = mondayOf(d), s = semaines.get(w) || { CA: 0, RTT: 0 };
+        s[type] += val; semaines.set(w, s);
+      }
+    }
   }
+  const occup = (d) => Object.keys(parJour.get(d) || {}).length / 2;
   for (const [w, s] of semaines) {
     if (s.CA + s.RTT <= 0.5) continue; // une demi-journée seule : pas de jour off
     const offs = [...((typeSemaineAB(w, refA) === "A" ? doc && doc.offA : doc && doc.offB) || [])].filter((i) => i >= 0 && i <= 4).sort();
-    const cand = offs.map((i) => w + i).find((d) => d >= debut && d <= fin && !fer.has(d) && (!parJour.has(d) || parJour.get(d).val < 1));
+    const cand = offs.map((i) => w + i).find((d) => d >= debut && d <= fin && !fer.has(d) && occup(d) < 1);
     if (cand === undefined) continue;
     const type = s.CA >= s.RTT ? "CA" : "RTT";
-    const extra = 1 - (parJour.has(cand) ? parJour.get(cand).val : 0);
+    const extra = 1 - occup(cand);
     out[type] += extra; out.jours.push({ d: cand, type, val: extra, off: true });
   }
   out.jours.sort((a, b) => a.d - b.d);
