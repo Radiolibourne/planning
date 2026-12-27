@@ -1904,7 +1904,7 @@ function watchAdminCollections() {
 function leaveSpace() {
   S.interfaceLue = false; S.interfaceConfig = null; appliquerInterface(null);
   S.unsub.forEach((f) => f()); S.unsub = []; S.precWatch = false; S.precedent = null;
-  S.code = null; S.params = S.P = S.published = S.saisie = S.rcp = S.astrCfg = S.offtrav = null; S.astrInd = []; S.indispos = []; paramsSig = "";
+  S.code = null; S.params = S.P = S.published = S.saisie = S.rcp = S.astrCfg = S.offtrav = S.conges = S.rcpCfg = S.sauvegarde = S.acces = null; S.astrInd = []; S.indispos = []; S.motifs = {}; motifsDemandes.clear(); paramsSig = "";
 }
 
 function forgetCode(message) {
@@ -1970,9 +1970,11 @@ async function enter(code, silent) {
   S.unsub.push(S.store.watchDoc(PATHS.planning(), (d) => { S.published = d; updateHeader(); render(); }, onErr));
   S.unsub.push(S.store.watchDoc(PATHS.rcp(), (d) => { S.rcp = d; render(); }, () => {}));
   S.unsub.push(S.store.watchDoc(PATHS.conges(), (d) => { S.conges = d; render(); }, () => {}));
-  S.unsub.push(S.store.watchDoc(PATHS.offtrav(), (d) => { S.offtrav = d; if (S.admin) { statsSig = ""; renderStats(); } }, () => {}));
-  S.unsub.push(S.store.watchDoc(PATHS.rcpGen(), (d) => { S.rcpCfg = d; if (S.admin) renderRcpGen(); }, () => {}));
-  S.unsub.push(S.store.watchDoc(PATHS.sauvegarde(), (d) => { S.sauvegarde = d; if (S.admin) renderSauvegarde(); }, () => {}));
+  if (S.admin || S.store.mode === "demo") {   // réservé aux administrateurs (aussi dans les règles)
+    S.unsub.push(S.store.watchDoc(PATHS.offtrav(), (d) => { S.offtrav = d; if (S.admin) { statsSig = ""; renderStats(); } }, () => {}));
+    S.unsub.push(S.store.watchDoc(PATHS.rcpGen(), (d) => { S.rcpCfg = d; if (S.admin) renderRcpGen(); }, () => {}));
+    S.unsub.push(S.store.watchDoc(PATHS.sauvegarde(), (d) => { S.sauvegarde = d; if (S.admin) renderSauvegarde(); }, () => {}));
+  }
   S.unsub.push(S.store.watchDoc(PATHS.astrCfg(), (d) => { S.astrCfg = d; render(); }, () => {}));
   S.unsub.push(S.store.watchColl(PATHS.astrInd(), (l) => { S.astrInd = l; render(); }, () => {}));
   S.unsub.push(S.store.watchColl(PATHS.indispos(), (list) => { S.indispos = list; updateHeader(); render(); }, onErr));
@@ -3887,6 +3889,7 @@ $("indCal").addEventListener("click", (e) => {
   renderIndCal(); majCoutDemande();
 });
 // une demande (ou une absence acceptée pour un administrateur) : contrôles, puis enregistrement ; renvoie un message d'erreur ou ""
+function nouvelId() { return [...crypto.getRandomValues(new Uint8Array(10))].map((x) => x.toString(16).padStart(2, "0")).join(""); }
 async function deposerAbsence(d1, d2, plusieurs) {
   if (d2 - d1 > 366) return "Période trop longue (un an maximum).";
   const verrou = lockReason(d1, d2, S.published, S.saisie, Date.now(), true);
@@ -3907,11 +3910,13 @@ async function deposerAbsence(d1, d2, plusieurs) {
   const motif = $("indMotif").value + (prec ? ` — ${prec}` : "");
   // un administrateur enregistre directement une absence acceptée ; un médecin envoie une demande à valider
   const data = { ini: S.me, d1, d2, periode: $("indPer").value, motif: "", creeLe: Date.now(), statut: S.admin ? "acceptee" : "attente" };
-  const id = await S.store.add(PATHS.indispos(), data);
+  // Absence et motif écrits ensemble : sans motif, l'absence ne serait pas comptée dans les congés.
+  // Ancien accès par code (sans compte) : pas de motif privé possible.
+  if (S.store.mode !== "demo" && !S.membre && !S.admin) { await S.store.add(PATHS.indispos(), data); return ""; }
+  const id = nouvelId(), prive = { ini: S.me, uid: (S.auth && S.auth.uid) || "demo", motif };
+  await S.store.atomic([{ path: `${PATHS.indispos()}/${id}`, data }, { path: `motifs/${id}`, data: prive }]);
+  S.motifs[id] = prive;
   if (S.admin) journaliser("Absence enregistrée", `${S.me} · ${fmtDay(d1, false)}${d2 !== d1 ? " → " + fmtDay(d2, false) : ""}`);
-  // le motif à part : visible de vous et des administrateurs seulement
-  try { await S.store.set(`motifs/${id}`, { ini: S.me, uid: (S.auth && S.auth.uid) || "demo", motif }); S.motifs[id] = { motif }; }
-  catch (e2) { console.warn("motif", e2); }
   return "";
 }
 $("indForm").addEventListener("submit", async (e) => {
@@ -3947,7 +3952,11 @@ async function deleteIndispo(id, msgEl) {
   if (!needOnline(msgEl)) return;
   if (!x || !confirm(`Supprimer l'indisponibilité de ${x.ini} (${fmtDay(x.d1, false)}${x.d1 !== x.d2 ? " → " + fmtDay(x.d2, false) : ""}) ?`)) return;
   try {
-    await S.store.del(`${PATHS.indispos()}/${id}`); S.store.del(`motifs/${id}`).catch(() => {});
+    // le motif part avec l'absence s'il est à nous (ou pour un administrateur) ; sinon essai à part, sans bloquer
+    const mien = S.admin || S.store.mode === "demo" || (S.motifs[id] && S.auth && S.motifs[id].uid === S.auth.uid);
+    await S.store.atomic([{ path: `${PATHS.indispos()}/${id}`, data: null }, ...(mien ? [{ path: `motifs/${id}`, data: null }] : [])]);
+    if (!mien) S.store.del(`motifs/${id}`).catch(() => {});
+    delete S.motifs[id];
     if (String(x.ini).toUpperCase() !== S.me) journaliser("Absence supprimée", `${x.ini} · ${fmtDay(x.d1, false)}${x.d2 !== x.d1 ? " → " + fmtDay(x.d2, false) : ""}`);
   }
   catch (e) { if (msgEl) setMsg(msgEl, e.message, "err"); }
@@ -4625,7 +4634,9 @@ async function saveParams(bytes, nom) {
   if (!needOnline(msg)) return false;
   setMsg(msg, "Enregistrement…");
   try {
-    await S.store.set(PATHS.params(), { nom, majLe: Date.now(), par: (S.auth && S.auth.email) || "", xlsx: bytesToB64(bytes) });
+    const data = { nom, majLe: Math.max(Date.now(), ((S.params && S.params.majLe) || 0) + 1), par: (S.auth && S.auth.email) || "", xlsx: bytesToB64(bytes) };
+    await S.store.atomic([{ path: PATHS.params(), data }], [{ path: PATHS.params(), field: "majLe", value: (S.params && S.params.majLe) ?? null }]);
+    S.params = data; await parseParams();   // sans attendre le serveur : deux enregistrements rapprochés ne se gênent pas
     setMsg(msg, "Paramètres enregistrés et partagés avec l'équipe.", "ok");
     $("gStart").value = ""; $("gEnd").value = "";
     return true;
@@ -5864,8 +5875,8 @@ async function validerImprevu() {
   const ch = changementsPublies(S.published, doc);
   $("impValider").disabled = true;
   try {
-    if ($("impEnr").checked) await S.store.add(PATHS.indispos(), { ini, d1, d2, periode: per, motif: "", creeLe: Date.now(), statut: "acceptee" });
-    await ecrirePublication(doc, ch, 0, "Absence imprévue", { imprevu: ini });
+    const absence = $("impEnr").checked ? [{ path: `${PATHS.indispos()}/${nouvelId()}`, data: { ini, d1, d2, periode: per, motif: "", creeLe: Date.now(), statut: "acceptee" } }] : [];
+    await ecrirePublication(doc, ch, 0, "Absence imprévue", { imprevu: ini }, versionPubliee(), absence);
     const nb = IMP.lignes.length;
     IMP = null; $("impRes").innerHTML = "";
     setMsg(msg, `Planning republié : ${nb} demi-journée(s) de ${ini} réattribuée(s). Les médecins concernés sont prévenus.`, "ok");
@@ -6014,6 +6025,8 @@ $("regenBtn").addEventListener("click", async () => {
 $("deverrTout").addEventListener("click", () => { if (S.draft) { S.draft.verrous = {}; apresRetouche(); } });
 // ------------------------------------------------------------ Publication : récapitulatif des changements, puis publication ; retour possible à la version précédente
 const libCase = (draft, c) => (!c ? "sans affectation" : c.code ? libelleCourt((draft.postes[c.code] || { label: c.code }).label) + (c.code.endsWith(TT_SUFFIX) ? " (télétravail)" : "") : STATUT_LABEL[c.statut] || c.statut);
+// Version du planning en ligne sur laquelle s'appuie une publication (null : rien de publié)
+const versionPubliee = () => (S.published && S.published.publieLe) ?? null;
 function preparerPublication() {
   const ctx = draftContext();
   const doc = JSON.parse(JSON.stringify(S.draft));
@@ -6030,7 +6043,7 @@ function preparerPublication() {
   const ch = changementsPublies(S.published, doc);   // cases modifiées par médecin (jours déjà publiés)
   const nouveaux = doc.jours.filter((d) => !(S.published && S.published.jours || []).includes(d)).length;
   const nErr = ctx ? ctx.items.filter((i) => i[0] === "Erreur").length : 0;
-  return { doc, ch, nouveaux, nErr };
+  return { doc, ch, nouveaux, nErr, base: versionPubliee() };
 }
 // lignes « mar 21/10 après-midi : Scanner → IRM 1 », par médecin
 function lignesChangements(avant, apres, ch) {
@@ -6062,20 +6075,28 @@ $("publishBtn").addEventListener("click", () => {
 $("pubAnnul").addEventListener("click", () => { $("pubOverlay").hidden = true; });
 $("pubOverlay").addEventListener("click", (e) => { if (e.target === $("pubOverlay")) $("pubOverlay").hidden = true; });
 // écrit le planning publié (version précédente gardée pour revenir en arrière), les archives et le journal
-async function ecrirePublication(doc, ch, nouveaux, action, extra = {}) {
-  if (S.published) await S.store.set(PATHS.precedent(), { ...S.published, remplaceLe: Date.now() });
-  doc = fusionnerPublies(S.published, doc, todayDay());   // les autres mois publiés restent en ligne
-  doc.publieLe = Date.now(); doc.publiePar = (S.auth && S.auth.email) || "";
+// base : version en ligne au moment du récapitulatif ; si elle a changé depuis, rien n'est écrit.
+async function ecrirePublication(doc, ch, nouveaux, action, extra = {}, base = versionPubliee(), annexes = []) {
+  const avant = S.published;
+  if (versionPubliee() !== base) throw new StoreError("conflict", MSG_CONFLIT);
+  doc = fusionnerPublies(avant, doc, todayDay());   // les autres mois publiés restent en ligne
+  doc.publieLe = Math.max(Date.now(), (base || 0) + 1); doc.publiePar = (S.auth && S.auth.email) || "";
   doc.modifs = fusionnerModifs(S.published && S.published.modifs, ch, doc.publieLe, todayDay());
   doc.publication = { le: doc.publieLe, nouveauxJours: nouveaux, modifs: ch, ...extra };
-  await S.store.set(PATHS.planning(), doc);
-  for (const cle of [...new Set(doc.jours.map(cleMois))]) {   // archive de chaque mois publié (sans limite de durée)
-    const a = extraireMois(doc, cle);
-    if (a) S.store.set(`${PATHS.archives()}/${cle}`, a).catch((e) => console.warn("archive", e));
-  }
+  await envoyerPublication(doc, avant, base, annexes);
   const nCh = Object.values(ch).reduce((n, l) => n + l.length, 0);
   journaliser(action, `${titreMois(doc.start, doc.end)}${nouveaux ? ` · ${nouveaux} jour(s) nouveaux` : ""}${nCh ? ` · ${nCh} demi-journée(s) modifiée(s) : ${Object.keys(ch).sort().join(", ")}` : ""}`);
   return doc;
+}
+// Planning, version précédente, archives des mois et écritures annexes : d'un seul tenant.
+async function envoyerPublication(doc, avant, base, annexes = [], attendus = []) {
+  const ecritures = [...annexes, { path: PATHS.planning(), data: doc }];
+  if (avant) ecritures.push({ path: PATHS.precedent(), data: { ...avant, remplaceLe: doc.publieLe } });
+  for (const cle of [...new Set(doc.jours.map(cleMois))]) {   // archive de chaque mois publié (sans limite de durée)
+    const a = extraireMois(doc, cle);
+    if (a) ecritures.push({ path: `${PATHS.archives()}/${cle}`, data: a });
+  }
+  await S.store.atomic(ecritures, [{ path: PATHS.planning(), field: "publieLe", value: base }, ...attendus]);
 }
 $("pubOk").addEventListener("click", async () => {
   const msg = $("pubMsg"), prep = PUB_PREP;
@@ -6083,7 +6104,7 @@ $("pubOk").addEventListener("click", async () => {
   $("pubOverlay").hidden = true;
   setMsg(msg, "Publication…");
   try {
-    await ecrirePublication(prep.doc, prep.ch, prep.nouveaux, "Planning publié");
+    await ecrirePublication(prep.doc, prep.ch, prep.nouveaux, "Planning publié", {}, prep.base);
     setDraft(null, ""); setMsg(msg, "");
     setMsg($("gMsg"), "Planning publié : l'équipe le voit dès maintenant.", "ok");
   } catch (e) { setMsg(msg, e.message, "err"); }
@@ -6095,12 +6116,11 @@ $("undoPub").addEventListener("click", async () => {
   try {
     const doc = JSON.parse(JSON.stringify(prec)); delete doc.remplaceLe;
     const ch = changementsPublies(S.published, doc);
-    await S.store.set(PATHS.precedent(), { ...S.published, remplaceLe: Date.now() });
-    doc.publieLe = Date.now(); doc.publiePar = (S.auth && S.auth.email) || "";
-    doc.modifs = fusionnerModifs(S.published.modifs, ch, doc.publieLe, todayDay());
+    const avant = S.published, base = versionPubliee();
+    doc.publieLe = Math.max(Date.now(), (base || 0) + 1); doc.publiePar = (S.auth && S.auth.email) || "";
+    doc.modifs = fusionnerModifs(avant.modifs, ch, doc.publieLe, todayDay());
     doc.publication = { le: doc.publieLe, nouveauxJours: 0, modifs: ch, retour: true };
-    await S.store.set(PATHS.planning(), doc);
-    for (const cle of [...new Set(doc.jours.map(cleMois))]) { const a = extraireMois(doc, cle); if (a) S.store.set(`${PATHS.archives()}/${cle}`, a).catch(() => {}); }
+    await envoyerPublication(doc, avant, base, [], [{ path: PATHS.precedent(), field: "publieLe", value: prec.publieLe ?? null }]);
     journaliser("Retour à la publication précédente", `${Object.values(ch).reduce((n, l) => n + l.length, 0)} demi-journée(s) changent${Object.keys(ch).length ? " : " + Object.keys(ch).sort().join(", ") : ""}`);
     setMsg(msg, "Version précédente remise en ligne.", "ok");
   } catch (e) { setMsg(msg, e.message, "err"); }

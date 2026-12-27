@@ -202,13 +202,17 @@ function lockReason(d1, d2, published, saisie, nowMs = Date.now(), creation = fa
 
 // ================================================================ Stockage
 // Interface commune : get(path), set(path, data), add(coll, data), del(path),
+// atomic([{path, data}], [{path, field, value}]) (tout ou rien, avec contrôle de version),
 // watchDoc(path, cb, err) -> unsubscribe, watchColl(coll, cb, err) -> unsubscribe,
 // signIn(email, pw), signOut(), onAuth(cb), mode
 class StoreError extends Error {
   constructor(code, message) { super(message); this.code = code; }
 }
 
+const MSG_CONFLIT = "Une autre modification vient d'être enregistrée par un administrateur. Vérifiez-la avant de recommencer : rien n'a été écrit.";
+
 function frenchError(e) {
+  if (e instanceof StoreError) return e;
   const c = (e && (e.code || "")) + "";
   if (c.includes("permission-denied")) return new StoreError("permission-denied", "Accès refusé : code d'équipe incorrect, ou action réservée à l'administrateur.");
   if (c.includes("invalid-credential") || c.includes("wrong-password") || c.includes("user-not-found") || c.includes("invalid-email"))
@@ -254,6 +258,19 @@ async function firebaseStore(cfg, opts = {}) {
     set: (path, data) => wrap(() => F.setDoc(F.doc(fs, path), data)),
     add: (coll, data) => wrap(async () => (await F.addDoc(F.collection(fs, coll), data)).id),
     del: (path) => wrap(() => F.deleteDoc(F.doc(fs, path))),
+    // Plusieurs écritures d'un seul tenant (data: null = suppression) : tout passe, ou rien.
+    // expected [{path, field, value}] : refusé si le document a changé entre-temps (deux administrateurs en même temps).
+    atomic: (writes, expected = []) => wrap(async () => {
+      const appliquer = (tx) => writes.forEach((w) => (w.data === null ? tx.delete(F.doc(fs, w.path)) : tx.set(F.doc(fs, w.path), w.data)));
+      if (!expected.length) { const lot = F.writeBatch(fs); appliquer(lot); return lot.commit(); }
+      return F.runTransaction(fs, async (tx) => {
+        for (const e of expected) {
+          const s = await tx.get(F.doc(fs, e.path));
+          if ((s.exists() ? s.data()[e.field] ?? null : null) !== e.value) throw new StoreError("conflict", MSG_CONFLIT);
+        }
+        appliquer(tx);
+      });
+    }),
     watchDoc: (path, cb, err) => F.onSnapshot(F.doc(fs, path), (s) => cb(s.exists() ? s.data() : null), (e) => err && err(frenchError(e))),
     watchColl: (coll, cb, err) => F.onSnapshot(F.collection(fs, coll),
       (qs) => cb(qs.docs.map((d) => ({ id: d.id, ...d.data() }))), (e) => err && err(frenchError(e))),
@@ -294,6 +311,12 @@ function demoStore() {
       mem[coll + "/" + id] = clone(data); save(); notify(); return id;
     },
     del: async (path) => { needAdmin(path); delete mem[path]; save(); notify(); },
+    atomic: async (writes, expected = []) => {
+      for (const e of expected) if (((mem[e.path] || {})[e.field] ?? null) !== e.value) throw new StoreError("conflict", MSG_CONFLIT);
+      writes.forEach((w) => needAdmin(w.path));
+      for (const w of writes) { if (w.data === null) delete mem[w.path]; else mem[w.path] = clone(w.data); }
+      save(); notify();
+    },
     watchDoc: (path, cb) => { const l = () => cb(clone(mem[path])); listeners.add(l); setTimeout(l, 0); return () => listeners.delete(l); },
     watchColl: (coll, cb) => { const l = () => cb(collOf(coll)); listeners.add(l); setTimeout(l, 0); return () => listeners.delete(l); },
     signIn: async (email, pw) => {
@@ -356,9 +379,22 @@ service cloud.firestore {
     // Auteur légitime d'une absence : le médecin lui-même (compte) ou, en transition, quiconque a le code.
     function auteur(code, ini) { return membre() ? ini == moi().ini : codeSeul(code); }
 
+    // Tout l'espace : administrateurs. L'équipe ne lit que la liste ci-dessous (documents dont sa page a besoin) :
+    // off travaillés, archives, publication précédente, réglages internes restent réservés aux administrateurs.
     match /espaces/{code}/{document=**} {
+      allow read, write: if equipe(code) && admin();
+    }
+    match /espaces/{code}/config/{doc} {
+      allow read: if lecteur(code) && doc in ['parametres', 'saisie', 'astreintes', 'acces', 'apparence', 'conges'];
+    }
+    match /espaces/{code}/planning/{doc} {
+      allow read: if lecteur(code) && doc in ['publie', 'rcp'];
+    }
+    match /espaces/{code}/astrIndispo/{ini} {
       allow read: if lecteur(code);
-      allow write: if equipe(code) && admin();
+    }
+    match /espaces/{code}/indispos/{id} {
+      allow read: if lecteur(code);
     }
 
     // Indisponibilités : chacun les siennes, format contrôlé, période ouverte.
@@ -399,8 +435,7 @@ service cloud.firestore {
       allow read, delete: if admin() || (request.auth != null && resource.data.uid == request.auth.uid);
       allow create, update: if admin() || (request.auth != null && membre()
         && (resource == null || resource.data.uid == request.auth.uid)
-        && exists(/databases/$(database)/documents/espaces/${teamCode}/indispos/$(id))
-        && get(/databases/$(database)/documents/espaces/${teamCode}/indispos/$(id)).data.ini == moi().ini
+        && getAfter(/databases/$(database)/documents/espaces/${teamCode}/indispos/$(id)).data.ini == moi().ini   // absence écrite dans le même envoi, ou déjà là
         && request.resource.data.keys().hasOnly(['ini', 'uid', 'motif'])
         && request.resource.data.uid == request.auth.uid && request.resource.data.ini == moi().ini
         && request.resource.data.motif is string && request.resource.data.motif.size() <= 100);

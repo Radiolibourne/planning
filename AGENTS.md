@@ -45,7 +45,7 @@ bash tests/emulateur/run.sh             # si les règles Firestore changent (dem
 - Page Général en un seul tableau, à la place de Postes et Général. C'est Ayoub qui l'activera pour l'équipe (Admin → Accueil → Apparence commune de l'application → Page Général). D'ici là, garder les anciennes pages dans le code.
 
 **Brouillons à ne pas fusionner sans l'accord d'Ayoub**
-- PR 1 (audit : fiabilité, confidentialité, continuité) : en conflit avec `main`. Avant de la reprendre, y intégrer `main` en gardant ce qui y a été ajouté, surtout dans `src/online.html` et `publication.yml`.
+- PR 1 (audit de décembre) : ses corrections sans migration ont été reprises et complétées dans la branche `audit-planning-2026-12-27`. Restent dans la PR 1, à décider avec Ayoub : confidentialité renforcée (paramètres et congés lus par chacun pour soi seulement), calendrier par un service privé, outil de restauration d'une sauvegarde. Ne pas la fusionner telle quelle : elle retire les abonnements calendrier actuels et ignore `config/apparence`.
 - PR 2 (refonte Premium) : cette interface a été mise en ligne à part, puis remplacée par Moderne. Sans doute à fermer, à confirmer avec Ayoub.
 
 **À savoir**
@@ -65,6 +65,7 @@ bash tests/emulateur/run.sh             # si les règles Firestore changent (dem
 - Pour la première, il doit aussi donner la liste des postes du socle commun.
 
 **Derniers travaux** (le plus récent en premier ; le 19 et le 21/12, l'assistant n'était pas noté)
+- 27/12, Claude : audit — publication refusée si un autre administrateur a publié entre-temps, écritures d'un seul tenant, lectures réservées dans les règles, congés, RCP et astreintes aux cas limites, notifications reprises.
 - 26/12, Codex : tableau Général à l’essai, matin vert menthe et après-midi bleu ciel avec liserés assortis.
 - 26/12, Claude : création de ce fichier, pour se passer le relais entre Claude et Codex.
 - 26/12, Claude : page Général, même taille et même épaisseur de texte partout, matin jaune et après-midi bleu ; barre d'état de l'iPhone de la couleur du bandeau (`139042d`).

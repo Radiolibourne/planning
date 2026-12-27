@@ -70,7 +70,13 @@ def valid_indispo(d):
 def peut_lire(path, uid):
     s = path.split("/")
     if s[0] == "espaces":
-        return lecteur(s[1], uid)
+        if s[1] != TEAM: return False
+        if is_admin(uid): return True
+        if not lecteur(s[1], uid): return False
+        if s[2] == "config":
+            return len(s) == 4 and s[3] in ("parametres", "saisie", "astreintes", "acces", "apparence", "conges")
+        if s[2] == "planning": return len(s) == 4 and s[3] in ("publie","rcp")
+        return s[2] in ("indispos", "astrIndispo")
     if s[0] == "journal": return is_admin(uid)
     if s[0] == "motifs":
         d = DB.get(path)
@@ -118,6 +124,16 @@ def peut_ecrire(op, path, uid, data):
 def server(op, a):
     uid = a.get("uid"); p = a.get("path")
     if op == "poll": return {"v": ver[0]}
+    if op == "atomic":
+        old, v = copy.deepcopy(DB), ver[0]
+        for e in a.get("expected", []):
+            if DB.get(e["path"], {}).get(e["field"]) != e["value"]: return {"error": "conflict"}
+        for w in a["writes"]:
+            r = server("del" if w["data"] is None else "set", {"path": w["path"], "data": w["data"], "uid": uid})
+            if "error" in r:
+                DB.clear(); DB.update(old); ver[0] = v
+                return r
+        return {}
     if op == "signin":
         u = USERS.get(a["email"])
         return {"uid": u[1], "email": a["email"]} if u and u[0] == a["pw"] else {"error": "auth/invalid-credential"}
@@ -251,6 +267,12 @@ with sync_playwright() as pw:
     autre = [k for k, v in DB.items() if k.startswith("motifs/")][0]
     r2 = doc.evaluate("""async (p) => { const o = JSON.parse(await window.__fb('get', JSON.stringify({path: p, uid: 'quelquun-dautre'}))); return o.error || 'lu'; }""", autre)
     ok(r2 == "permission-denied", "serveur : motif illisible pour un collègue")
+    ok(not any(peut_lire(f"espaces/{TEAM}/{p}", uid_da) for p in ("config/offtrav", "config/rcp", "config/sauvegarde", "planning/precedent", "archives/2027-01")),
+       "serveur : documents réservés aux administrateurs illisibles pour un médecin")
+    before = copy.deepcopy(DB)
+    err = server("atomic", {"uid":uid_da,"writes":[{"path":f"espaces/{TEAM}/indispos/fictif-rollback","data":{"ini":"DA","d1":numero_jour(x),"d2":numero_jour(x),"periode":"Journée","motif":"","creeLe":1,"statut":"attente"}},{"path":"motifs/fictif-rollback","data":{"ini":"DB","uid":uid_da,"motif":"test"}}]})
+    ok(err.get("error")=="permission-denied" and DB==before,"écriture atomique : demande annulée si le motif est refusé")
+
     # Collègue validé, pas simplement un visiteur anonyme.
     uid_autre = "FictifAutreUid0000000000"
     DB[f"membres/{uid_autre}"] = {"ini": "DB"}

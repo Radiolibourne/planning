@@ -53,6 +53,11 @@ jobs:
     concurrency:
       group: pages
       cancel-in-progress: false
+    permissions:
+      contents: read
+      pages: write
+      id-token: write
+      actions: write      # effacer l'archive de publication (dernière étape)
     environment:
       name: github-pages
       url: ${{ steps.deploiement.outputs.page_url }}
@@ -88,6 +93,15 @@ jobs:
         uses: actions/deploy-pages@v5
         with:
           artifact_name: github-pages-${{ github.run_attempt }}
+      # Le site est en ligne : l'archive ne sert plus. Celles des passages précédents sont effacées aussi.
+      - name: Effacer l'archive de publication
+        if: always()
+        continue-on-error: true
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          gh api "repos/$GITHUB_REPOSITORY/actions/artifacts?per_page=100" --jq '.artifacts[] | select(.name | startswith("github-pages")) | .id' \
+            | while read -r id; do gh api -X DELETE "repos/$GITHUB_REPOSITORY/actions/artifacts/$id" && echo "archive effacée"; done
 
   # Règles de sécurité Firebase : publiées automatiquement à chaque modification validée (si les secrets existent).
   regles:
