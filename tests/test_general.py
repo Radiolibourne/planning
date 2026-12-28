@@ -169,6 +169,23 @@ def jouer(p, navigateur, nom):
     ok(pg.inner_text("[data-eqvue=rcp]") == "RCP" and pg.is_visible("[data-eqvue=rcp]"), "onglet RCP visible en haut de Général")
     pg.click("[data-eqvue=rcp]"); pg.wait_for_selector("#genBody .rcpc")
     ok("ORL" in pg.inner_text(".rcpc") and "Séno" not in pg.inner_text(".rcpc") and pg.is_visible("#rcpModifGen"), "RCP du mois, avec « Modifier » pour l'administrateur")
+    # Le même code couleur en interface Moderne, clair et sombre, sur les deux moteurs.
+    pg.emulate_media(color_scheme="light")
+    orl = pg.locator("#genBody .rcpc .rp").filter(has_text="ORL")
+    ok(orl.evaluate("(e) => getComputedStyle(e).backgroundColor") == "rgb(217, 243, 248)"
+       and "rgb(7, 108, 131)" in orl.evaluate("(e) => getComputedStyle(e).boxShadow"), "RCP ORL pastel avec liseré")
+    pg.evaluate("S.me='SC'; renderGeneral()")
+    ok(orl.evaluate("(e) => getComputedStyle(e).backgroundColor") == "rgb(7, 108, 131)"
+       and orl.evaluate("(e) => getComputedStyle(e).color") == "rgb(255, 255, 255)", "ma RCP en fond soutenu et texte blanc")
+    ouvrir("mon")
+    bandeau = pg.locator("#vMon .rcpb").filter(has_text="ORL")
+    ok(bandeau.evaluate("(e) => getComputedStyle(e).backgroundColor") == "rgb(217, 243, 248)"
+       and bandeau.locator(".rk").evaluate("(e) => getComputedStyle(e).backgroundColor") == "rgb(7, 108, 131)", "accueil Moderne : même code couleur ORL")
+    pg.emulate_media(color_scheme="dark")
+    ok(bandeau.evaluate("(e) => getComputedStyle(e).backgroundColor") != "rgb(217, 243, 248)"
+       and bandeau.locator(".rk").evaluate("(e) => getComputedStyle(e).backgroundColor") == "rgb(7, 108, 131)", "accueil : fond de RCP adapté au mode sombre automatique")
+    pg.emulate_media(color_scheme="light")
+    pg.evaluate("S.me='DA'; renderMon()"); ouvrir("general")
     pg.click("#eqSuiv"); ok("Séno" in pg.inner_text(".rcpc") and "évrier 2027" in pg.inner_text(".eq-per"), "RCP du mois suivant")
     pg.click("[data-eqvue=planning]"); ok(pg.is_visible("#genBody .eq-cadre"), "retour au tableau")
 

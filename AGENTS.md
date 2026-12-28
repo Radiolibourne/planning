@@ -66,6 +66,7 @@ bash tests/emulateur/run.sh             # si les règles Firestore changent (dem
 - Pour la première, il doit aussi donner la liste des postes du socle commun.
 
 **Derniers travaux** (le plus récent en premier ; le 19 et le 21/12, l'assistant n'était pas noté)
+- 28/12, Codex : couleurs fixes des spécialités RCP, identiques dans Général et Mon planning, RCP personnelles mises en évidence.
 - 27/12, Claude : audit — publication refusée si un autre administrateur a publié entre-temps, écritures d'un seul tenant, lectures réservées dans les règles, congés, RCP et astreintes aux cas limites, notifications reprises.
 - 26/12, Codex : tableau Général à l’essai, matin vert menthe et après-midi bleu ciel avec liserés assortis.
 - 26/12, Claude : création de ce fichier, pour se passer le relais entre Claude et Codex.

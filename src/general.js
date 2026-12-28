@@ -144,7 +144,7 @@ function eqJournee(pub, d, me) {
     const e = HALVES.map((h) => { const v = pd[ini][`${d}_${h}`]; return v && v.code ? "" : v && v.statut === "ABS" ? "Absents" : v && v.statut === "INDISPO" ? "Indisponibles" : v && v.statut ? "Repos" : "Sans poste"; });
     if (e[0] && e[1]) (absents[e[0] === e[1] ? e[0] : e.includes("Absents") ? "Absents" : e[0]] ||= []).push(ini);
   }
-  return html + (rcp.length ? `<div class="eq-bas rcp"><b>RCP</b> ${rcp.map((x) => `${esc(libRcp(x.service))} ${esc((horaireRcp(x.horaire, d).match(/\d{1,2}h\d{0,2}/) || [""])[0])} <b>${eqNoms(x.ini).join("/") || "—"}</b>`).join(" · ")}</div>` : "")
+  return html + (rcp.length ? `<div class="eq-bas rcp"><b>RCP</b> ${rcp.map((x) => `<span class="rcp-teinte${me && x.ini.includes(me) ? " mien" : ""}" ${rcpStyle(x.service)}>${esc(libRcp(x.service))} ${esc((horaireRcp(x.horaire, d).match(/\d{1,2}h\d{0,2}/) || [""])[0])} <b>${eqNoms(x.ini).join("/") || "—"}</b></span>`).join(" · ")}</div>` : "")
     + (Object.keys(absents).length ? `<div class="eq-bas">${["Repos", "Absents", "Indisponibles", "Sans poste"].filter((k) => absents[k]).map((k) => `${k} : <b>${eqNoms(absents[k]).join(", ")}</b>`).join(" · ")}</div>` : "");
 }
 

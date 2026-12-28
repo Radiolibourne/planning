@@ -1028,6 +1028,45 @@ ul.demacc .b { font-size: 14px; }
 @media (min-width: 1000px) { #adminBody > .card, #adminBody .planbloc { scroll-margin-top: 150px; } .raccourcis { grid-template-columns: repeat(4, max-content); } .racc { padding: 10px 16px; } }
 /*__PREMIUM_CSS__*/
 /*__GENERAL_CSS__*/
+
+/* RCP : même couleur par spécialité sur tous les écrans. */
+.rcp-teinte { --rcp-fond: var(--rcp-pale); --rcp-texte: var(--rcp-ton); }
+@media (prefers-color-scheme: dark) {
+  html:not([data-mode="light"]) .rcp-teinte {
+    --rcp-fond: color-mix(in srgb, var(--rcp-ton) 32%, var(--panel));
+    --rcp-texte: color-mix(in srgb, var(--rcp-ton) 40%, white);
+  }
+}
+html[data-mode="dark"] .rcp-teinte {
+  --rcp-fond: color-mix(in srgb, var(--rcp-ton) 32%, var(--panel));
+  --rcp-texte: color-mix(in srgb, var(--rcp-ton) 40%, white);
+}
+#vGeneral .rcpc .rp.rcp-teinte {
+  background: var(--rcp-fond); color: var(--ink);
+  box-shadow: inset 3px 0 0 var(--rcp-texte);
+}
+#vGeneral .rcpc .rp.rcp-teinte i { color: inherit; }
+html #vGeneral .rcpc .rp.rcp-teinte.mien {
+  background: var(--rcp-ton); color: #fff; box-shadow: none; font-weight: 700;
+}
+#vMon .rcpb.rcp-teinte {
+  background: var(--rcp-fond); color: var(--rcp-texte);
+  box-shadow: inset 3px 0 0 var(--rcp-texte);
+}
+html #vMon .rcpb.rcp-teinte .rk { background: var(--rcp-ton); color: #fff; }
+table.rcpmat thead th.rcp-teinte {
+  background: var(--rcp-fond); color: var(--rcp-texte);
+  box-shadow: inset 0 3px 0 var(--rcp-texte);
+}
+table.rcpmat tr td.rcp-teinte { background: var(--rcp-fond); color: var(--ink); }
+table.rcpmat td.rcp-teinte.mien { background: var(--rcp-ton); color: #fff; font-weight: 700; }
+table.rcpmat td.rcp-teinte .me { background: #fff; color: var(--rcp-ton); }
+.eq-bas.rcp { background: var(--panel); }
+.eq-bas.rcp .rcp-teinte {
+  display: inline-block; border-radius: 5px; padding: 1px 5px;
+  background: var(--rcp-fond); color: var(--rcp-texte); box-shadow: inset 2px 0 0 var(--rcp-texte);
+}
+.eq-bas.rcp .rcp-teinte.mien { background: var(--rcp-ton); color: #fff; box-shadow: none; }
 </style>
 </head>
 <body>
@@ -2308,7 +2347,7 @@ function renderMon() {
       }
       // RCP du médecin ce jour-là : bandeau en tête de la journée
       const mesRcp = rcpDuJour(d).filter((x) => x.ini.includes(me));
-      if (mesRcp.length) body = mesRcp.map((x) => `<div class="rcpb" title="RCP ${esc(x.service)} ${esc(x.horaire)}"><span class="rk">RCP</span>${esc(libRcp(x.service))} · ${esc(horaireRcp(x.horaire, d))}</div>`).join("") + body;
+      if (mesRcp.length) body = mesRcp.map((x) => `<div class="rcpb rcp-teinte" ${rcpStyle(x.service)} title="RCP ${esc(x.service)} ${esc(x.horaire)}"><span class="rk">RCP</span>${esc(libRcp(x.service))} · ${esc(horaireRcp(x.horaire, d))}</div>`).join("") + body;
       // astreinte toujours en premier, bien visible ; puis les autres notes (réunions, staffs…)
       const nts = notesDuJour(pub, d);
       const ast = nts.filter((t) => /^astreinte/i.test(t)), autres = nts.filter((t) => !/^astreinte/i.test(t));
@@ -2885,6 +2924,27 @@ const rcpItems = () => ((S.rcp && S.rcp.items) || []).filter((x) => Number.isFin
 const rcpDuJour = (d) => rcpItems().filter((x) => x.d === d);
 const RCP_LIB = { SENO: "Séno", GYNECO: "Gynéco", HEMATO: "Hémato", ENDOMETRIOSE: "Endométriose", NEURO: "Neuro", "NEURO-VASCULAIRE": "Neuro-vasculaire", ORL: "ORL", URO: "Uro", DIGESTIF: "Digestif", PNEUMO: "Pneumo", INFECTIEUX: "Infectieux" };
 const libRcp = (s) => RCP_LIB[String(s).toUpperCase()] || String(s).charAt(0).toUpperCase() + String(s).slice(1).toLowerCase();
+// Couleurs fixes des spécialités, communes à la liste, à la grille et à Mon planning.
+// Seules les constantes ci-dessous sont injectées dans le style, jamais le libellé importé.
+const RCP_COULEURS = new Map([
+  ["SENO", ["#a62470", "#fbe4f2"]], ["ORL", ["#076c83", "#d9f3f8"]],
+  ["PNEUMO", ["#2464aa", "#ddeeff"]], ["URO", ["#91601a", "#fcebcb"]],
+  ["GYNECO", ["#773cac", "#ede1fc"]], ["DIGESTIF", ["#a44712", "#ffe5d6"]],
+  ["NEUROVASCULAIRE", ["#4743a4", "#e3e4ff"]], ["HEMATO", ["#a32c40", "#fadce2"]],
+  ["ENDOMETRIOSE", ["#76566b", "#f0dfe9"]], ["INFECTIEUX", ["#237b50", "#ddf4e5"]]
+]);
+const RCP_ALIAS_COULEURS = new Map([["SENOLOGIE", "SENO"], ["PNEUMOLOGIE", "PNEUMO"], ["UROLOGIE", "URO"],
+    ["GYNECOLOGIE", "GYNECO"], ["HEMATOLOGIE", "HEMATO"], ["NEURO", "NEUROVASCULAIRE"],
+    ["INFECTIOLOGIE", "INFECTIEUX"]]);
+function rcpCouleurs(service) {
+  const cle = String(service ?? "").normalize("NFD").replace(/[\u0300-\u036f]/g, "").toUpperCase().replace(/[^A-Z0-9]/g, "");
+  return RCP_COULEURS.get(RCP_ALIAS_COULEURS.get(cle) || cle) || ["#556678", "#e5ebf1"];
+}
+function rcpStyle(service) {
+  const [ton, pale] = rcpCouleurs(service);
+  return `style="--rcp-ton:${ton};--rcp-pale:${pale}"`;
+}
+
 // Horaire du jour : « 17h-20h 1er lundi 16h-17h 3ème lundi » → selon le rang du jour dans le mois ; jour de la semaine retiré
 function horaireRcp(h, d) {
   const s = String(h || ""), rang = Math.ceil(ymd(d).d / 7);
@@ -2911,12 +2971,12 @@ function rcpGrille(its, me, today) {
   }
   const ordre = cols.map((c, i) => i).sort((a, b) => cols[a].j - cols[b].j || cols[a].h.localeCompare(cols[b].h) || cols[a].service.localeCompare(cols[b].service));
   const jours = [...new Set(its.map((x) => x.d))];
-  const tete = ordre.map((i) => `<th><b>${esc(libRcp(cols[i].service))}</b><span>${JC[cols[i].j].toLowerCase()} ${esc((cols[i].h.match(/\d{1,2}h\d{0,2}/) || [""])[0])}</span></th>`).join("");
+  const tete = ordre.map((i) => `<th class="rcp-teinte" ${rcpStyle(cols[i].service)}><b>${esc(libRcp(cols[i].service))}</b><span>${JC[cols[i].j].toLowerCase()} ${esc((cols[i].h.match(/\d{1,2}h\d{0,2}/) || [""])[0])}</span></th>`).join("");
   const lignes = jours.map((d) => `<tr class="${d === today ? "ajd" : ""}"><td class="jr">${JC[weekday(d)]} ${fmtDay(d, false).slice(0, 5)}</td>${ordre.map((i) => {
     if (cols[i].j !== weekday(d)) return `<td class="hj"></td>`;
     const x = its.find((y) => y.d === d && `${weekday(y.d)}|${y.service}|${y.horaire}` === cols[i].k);
     if (!x) return `<td></td>`;
-    return `<td class="${me && x.ini.includes(me) ? "mien" : ""}">${x.ini.length ? x.ini.map((q) => (q === me ? `<span class="me">${esc(q)}</span>` : esc(q))).join(" / ") : "—"}</td>`;
+    return `<td class="rcp-teinte${me && x.ini.includes(me) ? " mien" : ""}" ${rcpStyle(x.service)}>${x.ini.length ? x.ini.map((q) => (q === me ? `<span class="me">${esc(q)}</span>` : esc(q))).join(" / ") : "—"}</td>`;
   }).join("")}</tr>`).join("");
   return `<div class="tablewrap sem rcpfull"><table class="rcpt rcpmat"><thead><tr><th>Date</th>${tete}</tr></thead><tbody>${lignes}</tbody></table></div>`;
 }
@@ -2925,7 +2985,7 @@ function rcpCompact(its, me, today) {
   const jours = [...new Set(its.map((x) => x.d))];
   const heure = (x) => (horaireRcp(x.horaire, x.d).match(/\d{1,2}h\d{0,2}/) || [""])[0];
   return `<div class="rcpc">${jours.map((d) => `<div class="rj${d === today ? " ajd" : ""}"><div class="rd">${JC[weekday(d)]}<b>${fmtDay(d, false).slice(0, 5)}</b></div><div class="ri">${its.filter((x) => x.d === d).map((x) =>
-    `<span class="rp${me && x.ini.includes(me) ? " mien" : ""}"><b>${esc(libRcp(x.service))}</b> <i>${esc(heure(x))}</i> ${x.ini.length ? x.ini.map(esc).join("/") : "—"}</span>`).join("")}</div></div>`).join("")}</div>`;
+    `<span class="rp rcp-teinte${me && x.ini.includes(me) ? " mien" : ""}" ${rcpStyle(x.service)}><b>${esc(libRcp(x.service))}</b> <i>${esc(heure(x))}</i> ${x.ini.length ? x.ini.map(esc).join("/") : "—"}</span>`).join("")}</div></div>`).join("")}</div>`;
 }
 function moisRcp() {
   const liste = [...new Set(rcpItems().map((x) => moisDeJour(x.d)))].sort((a, b) => a - b);

@@ -126,11 +126,18 @@ with sync_playwright() as p:
     pg.evaluate("S.me = 'IA'; location.hash = '#mon'"); pg.wait_for_selector("#vMon .rcpb", timeout=8000)
     t = pg.inner_text("#vMon .rcpb")
     B.ok("RCP" in t and "Pneumo" in t and "16h-17h" in t, f"Mon planning : bandeau RCP ({t})")
+    pg.emulate_media(color_scheme="light")
+    B.ok(pg.locator("#vMon .rcpb").evaluate("(e) => getComputedStyle(e).backgroundColor") == "rgb(221, 238, 255)"
+         and pg.locator("#vMon .rcpb .rk").evaluate("(e) => getComputedStyle(e).backgroundColor") == "rgb(36, 100, 170)",
+         "Mon planning : bandeau et étiquette Pneumo bleus")
     ab = pg.locator("#vMon .astb")
     B.ok(ab.count() == 2 and "Vous êtes d'astreinte" in ab.first.inner_text() and "Astreinte : IA" not in pg.inner_text("#vMon"), f"Mon planning : mes astreintes en couleur ({ab.count()})")
     B.ok("Astreinte : OA" in pg.inner_text("#vMon"), "astreinte d'un collègue : simple note")
     pg.evaluate("S.me = 'OA'; renderMon()")
     B.ok("Séno" in pg.inner_text("#vMon .rcpb") and "13h-14h" in pg.inner_text("#vMon .rcpb") and "LUNDI" not in pg.inner_text("#vMon .rcpb"), "bandeau : horaire sans le jour")
+    B.ok(pg.locator("#vMon .rcpb").evaluate("(e) => getComputedStyle(e).backgroundColor") == "rgb(251, 228, 242)"
+         and pg.locator("#vMon .rcpb .rk").evaluate("(e) => getComputedStyle(e).backgroundColor") == "rgb(166, 36, 112)",
+         "Mon planning : couleur Séno rose")
     # Général → RCP
     pg.evaluate("location.hash = '#general'"); pg.wait_for_selector('#genBody .seg button[data-mode="rcp"]')
     pg.click('#genBody .seg button[data-mode="rcp"]'); pg.wait_for_selector("#genBody .rcpc")
@@ -138,6 +145,21 @@ with sync_playwright() as p:
     B.ok(g.count("02/11") == 1 and "Séno" in g and "DA/OA" in g and pg.locator("#genBody .rcpc .rp.mien").count() == 1, f"Général → RCP (téléphone) : tout le mois en liste compacte, ma RCP en évidence")
     B.ok(pg.locator("#genBody table.rcpt").count() == 1 and not pg.locator("#genBody table.rcpt").is_visible(), "tableau détaillé gardé pour l'ordinateur")
     B.ok(pg.evaluate("document.documentElement.scrollWidth <= window.innerWidth"), "Général → RCP : pas de défilement horizontal sur téléphone")
+    B.ok(pg.locator("#genBody .rcpc .rp.mien").evaluate("(e) => getComputedStyle(e).backgroundColor") == "rgb(166, 36, 112)"
+         and pg.locator("#genBody .rcpc .rp:not(.mien)").filter(has_text="Pneumo").evaluate("(e) => getComputedStyle(e).backgroundColor") == "rgb(221, 238, 255)",
+         "Général : la même teinte Séno que sur l'accueil, Pneumo des collègues en pastel")
+    B.ok(pg.evaluate("""() => new Set(RCP_DEFAUT.map(r => rcpCouleurs(r.service)[0])).size === 10
+        && rcpCouleurs(" séno ")[0] === rcpCouleurs("SENO")[0]
+        && rcpCouleurs("Neuro / vasculaire")[0] === rcpCouleurs("NEURO-VASCULAIRE")[0]
+        && rcpCouleurs("Hématologie")[0] === rcpCouleurs("HEMATO")[0]
+        && rcpCouleurs("Autre spécialité")[0] === "#556678" """),
+        "dix couleurs distinctes, accents et variantes reconnus, spécialité inconnue en gris")
+    pg.set_viewport_size({"width": 1280, "height": 844})
+    B.ok(pg.locator("#genBody .rcpfull").is_visible()
+         and pg.locator("#genBody .rcpmat th.rcp-teinte").filter(has_text="Séno").evaluate("(e) => getComputedStyle(e).backgroundColor") == "rgb(251, 228, 242)"
+         and pg.locator("#genBody .rcpmat td.mien").evaluate("(e) => getComputedStyle(e).backgroundColor") == "rgb(166, 36, 112)",
+         "ordinateur : en-tête et case de ma RCP aux mêmes couleurs")
+    pg.set_viewport_size({"width": 390, "height": 844})
     # horaire selon le rang du lundi (1er lundi / 3ème lundi)
     h = pg.evaluate("[horaireRcp('17h-20h 1er lundi 16h-17h 3ème lundi', dayFromYMD(2026, 11, 2)), horaireRcp('17h-20h 1er lundi 16h-17h 3ème lundi', dayFromYMD(2026, 11, 16))]")
     B.ok(h == ["17h-20h", "16h-17h"], f"horaire selon le 1er ou le 3e lundi ({h})")
